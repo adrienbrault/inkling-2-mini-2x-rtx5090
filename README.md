@@ -4,11 +4,11 @@
 
 Serving configuration, vLLM overlay and launch scripts for [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) on x86-64 Linux with two RTX 5090s (32 GB each), Docker and the NVIDIA Container Toolkit.
 
-**Goal**: run many coding agents at once from one desktop box. Agent traffic is long conversations that grow with every tool call: each turn appends a few thousand new tokens to a prompt of 40K to 200K tokens that is mostly in the prefix cache. The configuration follows from that: both cards serve one model copy with tensor parallelism so the KV pool is as large as possible (a 1M-token window, up to 16 sequences), the checkpoint's own drafter speeds up decode, the scheduler keeps decoding streams moving while a newcomer's prompt is read, and the prefill attention is split across the GPU so that a turn over a long cached context reaches its first token sooner.
+**Goal**: run many coding agents at once from one desktop box. Agent traffic is long conversations that grow with every tool call: each turn appends a few thousand new tokens to a prompt of 40K to 200K tokens that is mostly in the prefix cache. The configuration follows from that: both cards serve one model copy with tensor parallelism so the KV pool is as large as possible (a 1M-token window, up to 16 sequences), the checkpoint's own drafter speeds up decode, the scheduler keeps decoding streams moving while a newcomer's prompt is read, the prefill attention is split across the GPU so that a turn over a long cached context reaches its first token sooner, and each long prefill step runs as two halves whose all-reduces between the cards overlap the other half's compute.
 
 - **Model**: [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (Thinking Machines; 26B total, 3.4B active; text and images in), the official checkpoint and its own DSpark drafter (7 draft tokens), served as `inkling-2-mini`.
-- **Engine**: vLLM's Inkling day-0 image plus an overlay ([`docker/`](docker/README.md), image `sm120-r28`) that makes it run on the RTX 5090, applies four upstream vLLM fixes and adds split-KV prefill attention.
-- **Window and KV pool**: up to 1,048,576 tokens per request; fp8 KV cache of 24,812 blocks of 64 tokens per card (15.14 GiB), shared by 16 sequences, tensor parallel over both cards (2026-12-01 boot).
+- **Engine**: vLLM's Inkling day-0 image plus an overlay ([`docker/`](docker/README.md), image `sm120-r29`) that makes it run on the RTX 5090, applies four upstream vLLM fixes, adds split-KV prefill attention and keeps the fast PCIe all-reduce on under vLLM's dual-batch overlap.
+- **Window and KV pool**: up to 1,048,576 tokens per request; fp8 KV cache of 24,950 blocks of 64 tokens per card (15.23 GiB), shared by 16 sequences, tensor parallel over both cards (2026-12-01 boot).
 - **Enabled**: images, reasoning, tool calls. The abliterated name `inkling-2-mini-ablit` and the DFlash2 drafter are opt-in and off by default.
 
 [Quick start](#quick-start)
@@ -21,29 +21,35 @@ Served configuration, one boot on 2026-12-01 at stock power limits ([how the num
 
 Blue: code with a 2K append, averaged over the 1K / 32K / 64K cached depths. Brown: Spec-Bench. Grey dashed: Spec-Bench without the drafter, on an earlier image ([`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)).
 
-- **Agent sessions**: 833 tok/s summed with 10 coding-agent sessions replayed at once (prompts of about 39K to 202K tokens, mostly cached), 154 per stream, first token 0.16 s median and 0.48 s p90; 513 tok/s with 6 sessions (243 per stream), first token 0.11 s median.
-- **1 agent**: 415 tok/s on Spec-Bench with a median first token of 33 ms. Cached code at 1K depth with a 2K append reached 543 tok/s.
-- **16 agents**: 2,428 tok/s summed on Spec-Bench (152 each, first token 99 ms); 2,783 on cached code at 1K (144 each); 2,508 at 64K cached context (125 each).
+- **Agent sessions**: 892 tok/s summed with 10 coding-agent sessions replayed at once (prompts of about 39K to 202K tokens, mostly cached), 158 per stream, first token 0.17 s median and 0.56 s p90; 522 tok/s with 6 sessions (226 per stream), first token 0.13 s median. These time-window replays move by several percent from boot to boot: the same-session comparison of this configuration with the previous one measured the same decode rate ([what changed](#what-changed-on-2026-12-01)).
+- **1 agent**: 416 tok/s on Spec-Bench with a median first token of 33 ms. Cached code with a 2K append: 436 / 478 / 554 tok/s at 1K / 32K / 64K depth (one request per cell, so the rate follows how predictable the task is).
+- **16 agents**: 2,441 tok/s summed on Spec-Bench (153 each, first token 89 ms); 2,731 on cached code at 1K (144 each); 2,450 at 64K cached context (122 each).
 
 ![Cold prefill rate and time to first token versus prompt length](docs/img/prefill.svg)
 
-- **Cold prefill**: 18,976 tok/s at 2K prompt tokens, 16,773 at 61K and 12,082 at 246K (20.3 s to the first token).
-- **Quality**: tool-eval 89.5 ± 2.4 over 4 trials of 69 scenarios (tool-eval-bench 3.0.0, which sends tool-calling turns' reasoning back); GSM8K 94.5 % (5-shot, 200 problems).
+- **Cold prefill** (mean of two passes): about 19,800 tok/s at 8K prompt tokens, 19,200 at 61K, 17,300 at 123K and 13,800 at 246K (17.8 s to the first token). At 2K the two passes measured 14,965 and 17,856 tok/s; the first was the first prefill after the boot. A lone fresh prompt of 1.5K to 2K tokens reaches its first token about 7 ms later than on the previous image, because its one step is now split in two ([dual-batch overlap](#dual-batch-overlap)); turns over a cached context gain.
+- **Quality**: tool-eval 89.5 ± 1.3 over 4 trials of 69 scenarios (tool-eval-bench 3.0.0, which sends tool-calling turns' reasoning back); GSM8K 94.5 % (5-shot, 200 problems).
 
-Sources: Spec-Bench [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28), code [`code-r28`](bench/results/20261201T091803Z-inkling2-code-r28), prefill [`prefill-r28-a`](bench/results/20261201T091803Z-inkling2-prefill-r28-a), agent sessions [`pi-r28`](bench/results/20261201T091803Z-inkling2-pi-r28), tool-eval [`tooleval30-r28`](bench/results/20261201T095102Z-inkling2-tooleval30-r28), GSM8K [`quality-r28`](bench/results/20261201T091803Z-inkling2-quality-r28), memory [`boot-r28`](bench/results/20261201T091803Z-inkling2-boot-r28). Full tables: [details](#all-numbers).
+Sources: Spec-Bench [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29), code [`code-r29`](bench/results/20261201T132738Z-inkling2-code-r29), prefill [`prefill-r29-a`](bench/results/20261201T132738Z-inkling2-prefill-r29-a) and [`-b`](bench/results/20261201T132738Z-inkling2-prefill-r29-b), agent sessions [`pi-r29`](bench/results/20261201T132738Z-inkling2-pi-r29), tool-eval [`tooleval30-r29`](bench/results/20261201T135033Z-inkling2-tooleval30-r29), GSM8K [`quality-r29`](bench/results/20261201T132738Z-inkling2-quality-r29), memory [`boot-r29`](bench/results/20261201T132738Z-inkling2-boot-r29). Full tables: [details](#all-numbers).
 
 ### What changed on 2026-12-01
 
-The overlay now splits the prefill attention of the full-attention layers across the GPU when a chunk reads at least 8,192 cached tokens ([split-KV prefill attention](#split-kv-prefill-attention)). That is the shape of every agent turn over a long conversation, and of the later chunks of a long cold prompt.
+Two changes, served one after the other the same day:
+
+1. **Split-KV prefill attention** (morning, image r28): the overlay splits the prefill attention of the full-attention layers across the GPU when a chunk reads at least 8,192 cached tokens ([split-KV prefill attention](#split-kv-prefill-attention)). That is the shape of every agent turn over a long conversation, and of the later chunks of a long cold prompt.
+2. **Dual-batch overlap** (afternoon, image r29): every prefill step of at least 1,536 tokens runs as two halves, and each half's all-reduce between the cards overlaps the other half's compute; decode steps are never split ([dual-batch overlap](#dual-batch-overlap)).
 
 | | before | now | measured |
 | --- | ---: | ---: | --- |
-| first token of a 2.2K-token turn over 100K cached tokens | 0.306 s | 0.200 s | same session, two boots each, 2026-12-01 ([screen](bench/results/20261201T024215Z-inkling2-abreplay-r28)) |
-| same over 200K cached tokens | 0.474 s | 0.257 s | same session ([screen](bench/results/20261201T024215Z-inkling2-abreplay-r28)) |
-| cold 246K-token prompt, first token | 28.2 s | 20.3 s | 2026-11-22 r13 against the 2026-12-01 served boot |
-| 10 agent sessions: aggregate decode / first token p50 | 685 tok/s / 0.22 s | 833 tok/s / 0.16 s | 2026-11-22 r13 against the 2026-12-01 served boot; the same-session screen measured 697 → 830 tok/s and 0.23 → 0.17 s (means of two boots each) |
+| split-KV: first token of a 2.2K-token turn over 100K cached tokens | 0.306 s | 0.200 s | r26 against r28, same session, two boots each ([screen](bench/results/20261201T024215Z-inkling2-abreplay-r28)) |
+| split-KV: same over 200K cached tokens | 0.474 s | 0.257 s | same screen |
+| overlap: cold 128K-token prompt, first token | 8.91 s | 7.72 s | r28 against r29, same session, two boots each, means ([screen](bench/results/20261201T105924Z-inkling2-abreplay-r29)) |
+| overlap: cold 32K-token prompt, first token | 1.87 s | 1.73 s | same screen |
+| overlap: first token of a 2.2K-token turn over 100K cached tokens | 0.203 s | 0.184 s | same screen |
+| overlap: decode at 10 agent sessions, fixed work (tok/s of service) | 167.5 | 166.0 | same screen; −0.9 %, inside the spread between two boots of one configuration |
+| both: cold 246K-token prompt, first token | 28.2 s | 17.8 s | the 2026-11-22 r13 boot against the 2026-12-01 served r29 boot |
 
-The "before" columns of the screen rows are image r26 (the previous overlay plus the four upstream fixes, which measured speed-neutral and output-identical on its own); both arms of the screen had the abliteration adapter loaded, as served then, with every request on `inkling-2-mini`. Split-KV is not bit-identical: its change to greedy output and logprobs is the same size as the drift a prompt already shows between running alone and running beside other requests ([numerics](#split-kv-prefill-attention)). The abliterated name is no longer loaded by default.
+The rows of each change come from one session that alternated the two images, two boots each. The split-KV screen ran with the abliteration adapter loaded on all four boots, as served then, with every request on `inkling-2-mini`; its "before" image r26 is the previous overlay plus the four upstream fixes, which measured speed-neutral and output-identical on their own. The overlap screen ran without the adapter. In the split-KV screen, 10 agent sessions summed 697 → 830 tok/s (means of two boots); in the overlap screen the fixed-work decode rate did not change, so the agent-session figures above (892 tok/s against 833 on the morning's r28 boot) differ by boot-to-boot variation, not by the overlap. Neither change is bit-identical: split-KV changes greedy output and logprobs by as much as running beside other requests already does, the overlap slightly more ([numerics](#dual-batch-overlap)). The abliterated name is no longer loaded by default, and loading it turns the overlap off.
 
 ## Quick start
 
@@ -79,11 +85,11 @@ Allow about 20.1 GB for the checkpoint and bundled drafter (19.5 GB + 636 MB), p
 
    ```bash
    scripts/build-image.sh
-   docker run --rm --gpus "\"device=${GPUS:-0,1}\"" --entrypoint nvidia-smi "${IMAGE:-inkling2-rtx5090:sm120-r28}" -L
+   docker run --rm --gpus "\"device=${GPUS:-0,1}\"" --entrypoint nvidia-smi "${IMAGE:-inkling2-rtx5090:sm120-r29}" -L
    scripts/serve.sh
    ```
 
-   The build and launch share the default tag `inkling2-rtx5090:sm120-r28`. Set the same `IMAGE` in both commands to use another tag. Before the first boot of an image, `scripts/serve.sh` runs [`docker/warm_cache.py`](docker/warm_cache.py) on one GPU: it compiles the 129 Triton variants of the split-KV prefill kernels into `CACHE_DIR` (`$HOME/.cache/inkling2-vllm` by default), so their first use does not compile on the request path, and records a marker so later launches skip it. Allow a few minutes more on a cold Triton cache for the rest of the engine. The engine prints warmup and KV cache information in the launch terminal. The API binds to loopback with no API key.
+   The build and launch share the default tag `inkling2-rtx5090:sm120-r29`. Set the same `IMAGE` in both commands to use another tag. Before the first boot of an image, `scripts/serve.sh` runs [`docker/warm_cache.py`](docker/warm_cache.py) on one GPU: it compiles the 129 Triton variants of the split-KV prefill kernels into `CACHE_DIR` (`$HOME/.cache/inkling2-vllm` by default), so their first use does not compile on the request path, and records a marker so later launches skip it. Allow a few minutes more on a cold Triton cache for the rest of the engine. The engine prints warmup and KV cache information in the launch terminal. The API binds to loopback with no API key.
 
 4. In a second terminal from the repository root, list the served names, try chat, and run the smoke suite.
 
@@ -98,11 +104,11 @@ Allow about 20.1 GB for the checkpoint and bundled drafter (19.5 GB + 636 MB), p
    EXPECT_MODELS=inkling-2-mini scripts/check.sh reports/smoke
    ```
 
-   The check accepts a comma-separated list of required IDs and tests every returned name. It waits up to `READY_TIMEOUT` seconds (default 300), then checks chat, tools, images, sampled output and structured output. It keeps reports in the given directory. If it fails without a directory argument, it prints the temporary report directory. Structured cases use a 4,096-token output budget and `reasoning_effort: none`. The 2026-12-01 served boot passed the feature smoke (tool call, image input, four sampled outputs; [`quality-r28`](bench/results/20261201T091803Z-inkling2-quality-r28)); the structured-output pass was not re-run on it.
+   The check accepts a comma-separated list of required IDs and tests every returned name. It waits up to `READY_TIMEOUT` seconds (default 300), then checks chat, tools, images, sampled output and structured output. It keeps reports in the given directory. If it fails without a directory argument, it prints the temporary report directory. Structured cases use a 4,096-token output budget and `reasoning_effort: none`. The 2026-12-01 served boot passed the feature smoke (tool call, image input, four sampled outputs; [`quality-r29`](bench/results/20261201T132738Z-inkling2-quality-r29)); the structured-output pass was not re-run on it.
 
    **Agent clients**: send each assistant message's reasoning back in the conversation history, as `reasoning_content` (the served frontend also accepts `reasoning`). The chat template renders it on every earlier assistant turn; a client that drops it runs the model without its earlier reasoning. [`bench/think_echo_probe.py`](bench/think_echo_probe.py) checks that the server renders it: on r14 both field names added the reasoning to the prompt, on plain and tool-calling turns ([`tooleval-think-r14`](bench/results/20261123T203803Z-inkling2-tooleval-think-r14)/echo-probe.json). On tool-eval's short tool loops (at most 8 turns) the echo made no measurable difference ([tool calling](#how-the-numbers-are-measured)); longer agent sessions were not compared.
 
-5. Optional: the abliterated name `inkling-2-mini-ablit` beside `inkling-2-mini` ([abliterated name](#abliterated-name), measured on earlier configurations). Fetch the adapter, then launch with `ABLIT=1` and expect both names in the check:
+5. Optional: the abliterated name `inkling-2-mini-ablit` beside `inkling-2-mini` ([abliterated name](#abliterated-name), measured on earlier configurations). vLLM refuses dual-batch overlap with an adapter, so this launch runs without it. Fetch the adapter, then launch with `ABLIT=1` and expect both names in the check:
 
    ```bash
    scripts/fetch-adapter.sh "${MODEL_DIR%/}-ablit"
@@ -112,7 +118,7 @@ Allow about 20.1 GB for the checkpoint and bundled drafter (19.5 GB + 636 MB), p
 
    Check the [adapter](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored-LoRA) page for access. `ABLIT_DIR=/path` selects another adapter directory.
 
-6. Optional: the DFlash2 drafter ([opt-in](#the-dflash2-opt-in), measured 2026-11-24). It has its own image, overlay r15, without the r26/r28 changes:
+6. Optional: the DFlash2 drafter ([opt-in](#the-dflash2-opt-in), measured 2026-11-24). It has its own image, overlay r15, without the r26, r28 and r29 changes:
 
    ```bash
    scripts/build-image.sh dflash2
@@ -132,13 +138,15 @@ Set overrides on `scripts/serve.sh` or export them first. The evidence column re
 | `MAX_MODEL_LEN=262144` | Use a shorter prompt-plus-output window than the default 1,048,576. The warm-up runs again for the new window. | Both windows compared on [r10](bench/results/20261122T180116Z-inkling2-1m-window). The 2026-12-01 boot used 1M. |
 | `GPUS=2,3` | Use two distinct numeric indices for TP2. For one index, set `DRAFTER=none`. | TP2 on two RTX 5090s and a [historical TP1 run](bench/results/20261121T014555Z-inkling2-specbench-tp1-nospec-32k). The `2,3` override was checked with local stubs. |
 | `PORT=8022` | Publish a different host port. | 8022 appears in the archived evaluation metadata. |
-| `ABLIT=1` | Also serve `inkling-2-mini-ablit` from `ABLIT_DIR` (default: the sibling `-ablit` directory). | [r13 adapter A/B](bench/results/20261122T182215Z-inkling2-r13-ab); the 2026-12-01 screen ran with the adapter loaded. Not re-measured on the served configuration. |
+| `ABLIT=1` | Also serve `inkling-2-mini-ablit` from `ABLIT_DIR` (default: the sibling `-ablit` directory). | [r13 adapter A/B](bench/results/20261122T182215Z-inkling2-r13-ab); the 2026-12-01 split-KV screen ran with the adapter loaded. The launcher then leaves dual-batch overlap off (vLLM refuses it with LoRA); that profile on the r29 image was checked with local stubs only and not measured. |
 | `VLLM_INKLING_PREFILL_SPLIT=0` | Turn off split-KV prefill attention: bitwise the r26 prefill, slower turns over long cached contexts. | The r26 arm of the [screen](bench/results/20261201T024215Z-inkling2-abreplay-r28). |
 | `VLLM_INKLING_PREFILL_SHORT=0` | Turn off the bitwise 64-row tiles for short chunks. | [GPU test](bench/results/20261201T034300Z-inkling2-r28-gpu-test): bitwise either way. |
-| `WARM_CACHE=0` | Skip the one-time Triton warm-up; the variants then compile on first use, as stalls of seconds on the request path. | The screen's r28 boots ran without it: 3 and 5 replay stalls of at least 0.25 s at 10 sessions against none on r26. The warmed 2026-12-01 served boot logged 2 (3.9 s in total) at 10 sessions and none at 6; which kernels stalled was not recorded. |
+| `DBO=0` | Turn off dual-batch overlap (and with it `VLLM_INKLING_DBO_KEEP_PCIE`): the r28 configuration on the r29 image, whose patch is then inactive; slower long prefill. | The r28 arm of the [r29 screen](bench/results/20261201T105924Z-inkling2-abreplay-r29) ran the r28 image; `DBO=0` on the r29 image was checked with local stubs only. |
+| `VLLM_INKLING_DBO_KEEP_PCIE=0` | Keep dual-batch overlap but let vLLM switch the FlashInfer PCIe all-reduce off, as stock vLLM does: about 10 % slower decode. | The D arm of the [overlap screen](bench/results/20261201T095630Z-inkling2-abreplay-overlap) (r28 image with the overlap flags). |
+| `WARM_CACHE=0` | Skip the one-time Triton warm-up; the variants then compile on first use, as stalls of seconds on the request path. | The split-KV screen's r28 boots ran without it: 3 and 5 replay stalls of at least 0.25 s at 10 sessions against none on r26. Warmed served boots still logged some: r28 2 at 10 sessions (3.9 s in total) and none at 6; r29 3 at 10 sessions (15.2 s in total) and 1 at 6 (1.5 s). Which requests stalled, and why, was not recorded. |
 | `MAX_NUM_SEQS=8` | Lower the concurrent sequence limit from 16. | 16 on every archived DSpark boot. Eight is an unmeasured fallback. |
-| `GPU_MEMORY_UTILIZATION=0.92` | Set vLLM's per-device memory fraction; 0.92 is the default. | [2026-12-01 boot memory](bench/results/20261201T091803Z-inkling2-boot-r28/boot-memory.txt). |
-| `DRAFTER=none` | Skip speculative decoding. The launcher then drops compact conv pages, draft sharding, in-kernel drafter RoPE and the prefill attention flags. | [Historical drafter-off TP2](bench/results/20261121T012150Z-inkling2-specbench-nospec-r3) and TP1. The r28 drafter-off profile was checked with local stubs. |
+| `GPU_MEMORY_UTILIZATION=0.92` | Set vLLM's per-device memory fraction; 0.92 is the default. | [2026-12-01 boot memory](bench/results/20261201T132738Z-inkling2-boot-r29/boot-memory.txt). |
+| `DRAFTER=none` | Skip speculative decoding. The launcher then drops compact conv pages, draft sharding, in-kernel drafter RoPE, the prefill attention flags and dual-batch overlap. | [Historical drafter-off TP2](bench/results/20261121T012150Z-inkling2-specbench-nospec-r3) and TP1. The r29 drafter-off profile was checked with local stubs. |
 | `DRAFTER=dflash2` | Serve the DFlash2 block-diffusion drafter (`incoai/Inkling-2-Mini-DFlash2`) instead of the checkpoint's own DSpark head, on the r15 image (`scripts/build-image.sh dflash2`). It needs `DRAFT_DIR` and `VLLM_INKLING_DFLASH2_SM120=1`, which the launcher sets for it. | [DFlash2 A/B](bench/results/20261124T152845Z-inkling2-ab-dflash2/summary.json): +37 % decode at one stream on Spec-Bench, identical greedy text 8/8, but 189 vs 213 tok/s per stream at six agent sessions and 131 vs 156 at ten in the paired 2026-11-24 replay, so it stays opt-in. |
 | `DRAFT_DIR=/path/to/Inkling-2-Mini-DFlash2` | Select the DFlash2 drafter directory when `DRAFTER=dflash2`. Empty with `DRAFTER=dflash2` is refused at launch. | [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) via [`scripts/fetch-drafter.sh`](scripts/fetch-drafter.sh). |
 
@@ -149,7 +157,7 @@ For a port override, run `PORT=8022 scripts/serve.sh` in the launch terminal and
 - **Port busy**. Choose another `PORT` and point `URL` at it.
 - **Container already exists**. Stop a running container with `docker stop inkling`. If a stopped container remains, remove it with `docker rm inkling`. Save logs first if needed with `docker logs inkling > inkling.log 2>&1`.
 - **Cache errors**. Point `CACHE_DIR` at a directory writable by the Docker container and accessible on the daemon host.
-- **Warm-up failed**. `scripts/serve.sh` stops and prints the warm-up's output; it needs one free SM120 GPU and the r28 image. Delete `CACHE_DIR/warm-cache/` to force it to run again.
+- **Warm-up failed**. `scripts/serve.sh` stops and prints the warm-up's output; it needs one free SM120 GPU and the served image. Delete `CACHE_DIR/warm-cache/` to force it to run again.
 - **Missing GPU kernel**. Check the selected devices, rebuild the overlay with the pinned base, and confirm the launcher uses the rebuilt tag. See the [SM120 compatibility notes](docs/CONFIGURATION.md#unsupported-on-sm_120-in-the-day-0-image).
 - **Out of memory**. Free VRAM on both cards, then try a shorter window such as `MAX_MODEL_LEN=262144` and fewer sequences such as `MAX_NUM_SEQS=8`.
 
@@ -157,36 +165,37 @@ Use Ctrl-C in the launch terminal or `docker stop inkling` to stop. The containe
 
 ## All numbers
 
-Served configuration (image `sm120-r28`, both prefill flags, `inkling-2-mini` only), 2026-12-01.
+Served configuration (image `sm120-r29`, both prefill flags, dual-batch overlap, `inkling-2-mini` only), 2026-12-01.
 
 | | value | source |
 | --- | --- | --- |
 | context window | 1,048,576 tokens | [`scripts/serve.sh`](scripts/serve.sh) |
-| KV cache | fp8 target KV (unit-scale E4M3), bf16 drafter KV, 16 sequences; 24,812 blocks of 64 tokens per card (15.14 GiB). vLLM logs 1,277,861 tokens, its admission estimate for a full-window request | 2026-12-01, [`boot-r28`](bench/results/20261201T091803Z-inkling2-boot-r28) |
-| Spec-Bench decode, 1 / 4 / 8 / 16 streams (mean per stream; median) | 415 / 256 / 197 / 152 tok/s; 378 / 244 / 186 / 140 tok/s | 2026-12-01, [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
-| Spec-Bench decode aggregate, 1 / 4 / 8 / 16 streams | 415 / 1,022 / 1,580 / 2,428 tok/s | 2026-12-01, [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
-| Spec-Bench wall-clock output, 1 / 4 / 8 / 16 streams | 366.37 / 894.79 / 1,368.43 / 2,041.43 tok/s | 2026-12-01, [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
-| Spec-Bench TTFT (median), 1 / 4 / 8 / 16 streams | 33 / 57 / 66 / 99 ms | 2026-12-01, [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
-| DSpark acceptance length, Spec-Bench, 1 / 4 / 8 / 16 streams | 2.97 / 2.98 / 2.96 / 3.00 | 2026-12-01, [`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
-| code at depth, 2K append, 1 stream (1K / 32K / 64K cached) | 543 / 563 / 541 tok/s | 2026-12-01, [`code-r28`](bench/results/20261201T091803Z-inkling2-code-r28) |
-| code at depth, 2K append, 8 streams aggregate (1K / 32K / 64K cached) | 1,763 / 1,797 / 1,667 tok/s (212 / 202 / 182 per stream) | 2026-12-01, [`code-r28`](bench/results/20261201T091803Z-inkling2-code-r28) |
-| code at depth, 2K append, 16 streams aggregate (1K / 32K / 64K cached) | 2,783 / 2,577 / 2,508 tok/s (144 / 134 / 125 per stream) | 2026-12-01, [`code-r28`](bench/results/20261201T091803Z-inkling2-code-r28) |
-| agent replay, 6 / 10 sessions: aggregate decode | 513 / 833 tok/s (243 / 154 per stream) | 2026-12-01, [`pi-r28`](bench/results/20261201T091803Z-inkling2-pi-r28) |
-| agent replay, 6 / 10 sessions: first token p50 / p90 | 0.11 / 0.50 s ; 0.16 / 0.48 s | 2026-12-01, [`pi-r28`](bench/results/20261201T091803Z-inkling2-pi-r28) |
-| agent turn, about 2.2K new tokens over 32K / 100K / 200K cached, first token (median of 3; two boots) | 0.160, 0.159 / 0.200, 0.201 / 0.257, 0.259 s | 2026-12-01 screen, adapter loaded, [`abreplay-r28`](bench/results/20261201T024215Z-inkling2-abreplay-r28) |
-| cold prefill TTFT, end to end | 0.11 / 0.44 / 3.66 / 20.3 s at 2,047 / 8,192 / 61,438 / 245,760 tokens | 2026-12-01, [`prefill-r28-a`](bench/results/20261201T091803Z-inkling2-prefill-r28-a) |
-| tool-eval-bench 3.0.0, 69 scenarios, 4 trials, T=1.0, 8 in parallel | trial mean 89.5 (sd 2.4), median 90.5 | 2026-12-01, [`tooleval30-r28`](bench/results/20261201T095102Z-inkling2-tooleval30-r28) |
-| GSM8K, lm-eval 0.4.12, 5-shot, n=200, T=0, `reasoning_effort` none | 94.5 % flexible extract (se 1.6); 66.0 % strict match | 2026-12-01, [`quality-r28`](bench/results/20261201T091803Z-inkling2-quality-r28) |
+| KV cache | fp8 target KV (unit-scale E4M3), bf16 drafter KV, 16 sequences; 24,950 blocks of 64 tokens per card (15.23 GiB). vLLM logs 1,284,969 tokens, its admission estimate for a full-window request | 2026-12-01, [`boot-r29`](bench/results/20261201T132738Z-inkling2-boot-r29) |
+| Spec-Bench decode, 1 / 4 / 8 / 16 streams (mean per stream; median) | 416 / 259 / 201 / 153 tok/s; 379 / 250 / 188 / 140 tok/s | 2026-12-01, [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29) |
+| Spec-Bench decode aggregate, 1 / 4 / 8 / 16 streams | 416 / 1,035 / 1,604 / 2,441 tok/s | 2026-12-01, [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29) |
+| Spec-Bench wall-clock output, 1 / 4 / 8 / 16 streams | 367.04 / 907.83 / 1,373.05 / 2,037.67 tok/s | 2026-12-01, [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29) |
+| Spec-Bench TTFT (median), 1 / 4 / 8 / 16 streams | 33 / 56 / 68 / 89 ms | 2026-12-01, [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29) |
+| DSpark acceptance length, Spec-Bench, 1 / 4 / 8 / 16 streams | 2.97 / 3.02 / 2.99 / 3.00 | 2026-12-01, [`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29) |
+| code at depth, 2K append, 1 stream (1K / 32K / 64K cached) | 436 / 478 / 554 tok/s | 2026-12-01, [`code-r29`](bench/results/20261201T132738Z-inkling2-code-r29) |
+| code at depth, 2K append, 8 streams aggregate (1K / 32K / 64K cached) | 1,834 / 1,734 / 1,601 tok/s (210 / 201 / 187 per stream) | 2026-12-01, [`code-r29`](bench/results/20261201T132738Z-inkling2-code-r29) |
+| code at depth, 2K append, 16 streams aggregate (1K / 32K / 64K cached) | 2,731 / 2,660 / 2,450 tok/s (144 / 140 / 122 per stream) | 2026-12-01, [`code-r29`](bench/results/20261201T132738Z-inkling2-code-r29) |
+| agent replay, 6 / 10 sessions: aggregate decode | 522 / 892 tok/s (226 / 158 per stream) | 2026-12-01, [`pi-r29`](bench/results/20261201T132738Z-inkling2-pi-r29) |
+| agent replay, 6 / 10 sessions: first token p50 / p90 | 0.13 / 0.45 s ; 0.17 / 0.56 s | 2026-12-01, [`pi-r29`](bench/results/20261201T132738Z-inkling2-pi-r29) |
+| agent turn, about 2.2K new tokens over 32K / 100K / 200K cached, first token (median of 3; two boots) | 0.139, 0.145 / 0.191, 0.178 / 0.253, 0.240 s | 2026-12-01 screen of this configuration against r28, [`abreplay-r29`](bench/results/20261201T105924Z-inkling2-abreplay-r29) |
+| cold prefill TTFT, end to end (passes a, b) | 0.137, 0.115 / 0.427, 0.402 / 3.16, 3.25 / 17.8, 17.7 s at 2K / 8K / 61K / 246K tokens | 2026-12-01, [`prefill-r29-a`](bench/results/20261201T132738Z-inkling2-prefill-r29-a), [`-b`](bench/results/20261201T132738Z-inkling2-prefill-r29-b) |
+| tool-eval-bench 3.0.0, 69 scenarios, 4 trials, T=1.0, 8 in parallel | trial mean 89.5 (sd 1.3), median 89.5 | 2026-12-01, [`tooleval30-r29`](bench/results/20261201T135033Z-inkling2-tooleval30-r29) |
+| GSM8K, lm-eval 0.4.12, 5-shot, n=200, T=0, `reasoning_effort` none | 94.5 % flexible extract (se 1.6); 69.0 % strict match | 2026-12-01, [`quality-r29`](bench/results/20261201T132738Z-inkling2-quality-r29) |
 
-Served-path smoke checks on the same boot passed a tool call, an image input and four sampled generations at temperature 0.8 with the drafter (2026-12-01, [`quality-r28`](bench/results/20261201T091803Z-inkling2-quality-r28)).
+Served-path smoke checks on the same boot passed a tool call, an image input and four sampled generations at temperature 0.8 with the drafter (2026-12-01, [`quality-r29`](bench/results/20261201T132738Z-inkling2-quality-r29)).
 
-Memory per card on 2026-12-01: 10.14 GiB for weights and non-torch memory, 15.14 GiB for the KV cache (24,812 blocks), 2.6 GiB kept for transient activations, and 0.60 GiB for CUDA graphs, inside a 28.88 GiB budget at 0.92 utilization ([boot memory](bench/results/20261201T091803Z-inkling2-boot-r28/boot-memory.txt)). How many tokens of context the pool holds at once was measured on an earlier configuration with 23,734 blocks per card: about 1.42M ([history](#historical-configurations)); it was not re-measured on this boot.
+Memory per card on 2026-12-01: 10.14 GiB for weights and non-torch memory, 15.23 GiB for the KV cache (24,950 blocks), 2.46 GiB kept for transient activations, and 0.60 GiB for CUDA graphs, inside a 28.88 GiB budget at 0.92 utilization ([boot memory](bench/results/20261201T132738Z-inkling2-boot-r29/boot-memory.txt)). How many tokens of context the pool holds at once was measured on an earlier configuration with 23,734 blocks per card: about 1.42M ([history](#historical-configurations)); it was not re-measured on this boot.
 
 ## Served configuration
 
 - Weights: [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), official NVFP4/MXFP8 checkpoint (19.5 GB) plus the bundled DSpark drafter `mtp.safetensors` (636 MB).
-- Engine and image: `vllm/vllm-openai:inkling-2-mini` (vLLM `0.1.dev25855+g7cb5dae22`, pinned by digest in [`docker/Dockerfile`](docker/Dockerfile)) plus the [`docker/`](docker/README.md) overlay (`inkling2-rtx5090:sm120-r28`), built by [`scripts/build-image.sh`](scripts/build-image.sh) and started by [`scripts/serve.sh`](scripts/serve.sh) on port 8000 as `inkling-2-mini`.
+- Engine and image: `vllm/vllm-openai:inkling-2-mini` (vLLM `0.1.dev25855+g7cb5dae22`, pinned by digest in [`docker/Dockerfile`](docker/Dockerfile)) plus the [`docker/`](docker/README.md) overlay (`inkling2-rtx5090:sm120-r29`), built by [`scripts/build-image.sh`](scripts/build-image.sh) and started by [`scripts/serve.sh`](scripts/serve.sh) on port 8000 as `inkling-2-mini`.
 - Parallelism and all-reduce: tensor parallel 2 (`--tensor-parallel-size 2`), FlashInfer PCIe IPC all-reduce (`VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1`) with NCCL fallback, and vLLM's custom all-reduce off (`--disable-custom-all-reduce`).
+- Dual-batch overlap: `--enable-dbo --dbo-schedule all-reduce-overlap --dbo-prefill-token-threshold 1536 --dbo-decode-token-threshold 1000000` (stock vLLM) with `VLLM_INKLING_DBO_KEEP_PCIE=1` (overlay r29, [below](#dual-batch-overlap)); off with `ABLIT=1`.
 - Drafter: DSpark (`"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","kv_cache_dtype":"auto"`), 7 draft tokens per step (the only value the checkpoint accepts), bf16 drafter KV cache, and draft sampling sharded across both cards (`VLLM_INKLING_DRAFT_SHARD=1`, overlay). `DRAFTER=dflash2` replaces it with the DFlash2 block-diffusion drafter on its own image, documented in [the opt-in section](#the-dflash2-opt-in).
 - Context and KV pool: 1,048,576 tokens (`--max-model-len 1048576`, [1M window](#1m-window)), 16 concurrent sequences (`--max-num-seqs 16`), `--gpu-memory-utilization 0.92`, fp8 target KV cache in unit-scale E4M3 (`--kv-cache-dtype fp8`), and exact-size short-conv pages (`VLLM_INKLING_CONV_PAGE=1 --block-size 64`, overlay).
 - Prefill attention: `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1` (overlay r28, [below](#split-kv-prefill-attention)), with the Triton variants compiled once by [`docker/warm_cache.py`](docker/warm_cache.py).
@@ -202,15 +211,37 @@ Inkling-2-Mini attends to the whole conversation in one layer of six; the others
 
 With `VLLM_INKLING_PREFILL_SPLIT=1`, a chunk that reads at least 8,192 cached keys is split along the keys: each part of the GPU reads its own slice of the cache, and a small kernel that the decode path already uses merges the partial results. Key blocks that lie beyond the relative-position bias of every row in the tile skip the bias work. Shorter chunks and the sliding-window layers are unchanged. `VLLM_INKLING_PREFILL_SHORT=1` runs short single-request chunks with smaller tiles of the same kernel, which is bitwise identical. On one card the attention call for a 93-token tail over 128K cached keys went from 9.07 ms to 0.57 ms, and for a 2,048-token chunk from 18.1 ms to 8.7 ms ([kernel bench](bench/results/20261201T015020Z-inkling2-prefill-attn-bench)).
 
-**Numerics**: split-KV is not bit-identical. Merging partial softmax sums changes the order of fp32 additions, so about half of the attention outputs differ from the day-0 kernel in the last bf16 bit, at the same distance from an fp32 reference ([GPU test](bench/results/20261201T034300Z-inkling2-r28-gpu-test): 45 of 45 case-trials within one bf16 row-ulp). Measured end to end on 12 long prompts (greedy, 64 tokens, top-20 logprobs), the drift from r26 to r28 has a KL mean of 0.0088; the same r26 server drifts by 0.0086 between a prompt sent alone and the same prompt sent beside six other requests, which happens on every concurrent turn ([fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor)). Prompts under 8,192 tokens are unaffected: the 8 short greedy prompts of the screen matched r26 exactly. Output quality on the served boot: tool-eval 89.5 ± 2.4 and GSM8K 94.5 % (above).
+**Numerics**: split-KV is not bit-identical. Merging partial softmax sums changes the order of fp32 additions, so about half of the attention outputs differ from the day-0 kernel in the last bf16 bit, at the same distance from an fp32 reference ([GPU test](bench/results/20261201T034300Z-inkling2-r28-gpu-test): 45 of 45 case-trials within one bf16 row-ulp). Measured end to end on 12 long prompts (greedy, 64 tokens, top-20 logprobs), the drift from r26 to r28 has a KL mean of 0.0088; the same r26 server drifts by 0.0086 between a prompt sent alone and the same prompt sent beside six other requests, which happens on every concurrent turn ([fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor)). Prompts under 8,192 tokens are unaffected by split-KV: the 8 short greedy prompts of the screen matched r26 exactly. The served configuration adds dual-batch overlap on top, which has its own drift ([below](#dual-batch-overlap)); output quality on the served boot: tool-eval 89.5 ± 1.3 and GSM8K 94.5 % (above).
 
 The full screen, the gate of the four upstream fixes and the fidelity table are in [Configuration](docs/CONFIGURATION.md#split-kv-prefill-attention-and-upstream-fixes-r26-r28).
+
+## Dual-batch overlap
+
+At tensor parallel 2, each of the 48 layer applications per token ends its attention and its expert block with an all-reduce between the cards over PCIe. For a 2,048-token prefill chunk that is 96 all-reduces of 0.41 ms each with NCCL ([microbench](bench/results/20261201T094129Z-inkling2-nccl-bench)), 15 to 38 % of a long prefill in a 2026-11-30 profile taken before split-KV, while the GPU otherwise waits. vLLM's dual-batch overlap with the `all-reduce-overlap` schedule ([vllm#63483](https://github.com/vllm-project/vllm/pull/63483), in the day-0 image) splits such a step into two halves and runs each half's all-reduce on a second stream while the other half computes. The launcher enables it for steps of at least 1,536 tokens (in practice the 2,048-token chunks of a long prompt or of an agent turn) and never for decode.
+
+Stock vLLM switches its FlashInfer PCIe IPC all-reduce off as soon as dual-batch overlap is configured, so every decode step, although never split, falls back to NCCL: that cost 10 % of decode in the 2026-12-01 overlap screen ([`abreplay-overlap`](bench/results/20261201T095630Z-inkling2-abreplay-overlap)). Overlay r29 (`VLLM_INKLING_DBO_KEEP_PCIE=1`, [`docker/patch_dbo_keep_pcie.py`](docker/patch_dbo_keep_pcie.py)) keeps that backend for unsplit steps and sends only the two halves' all-reduces to NCCL. With it, the same-session screen against r28 (two boots each, no adapter, [`abreplay-r29`](bench/results/20261201T105924Z-inkling2-abreplay-r29)) measured:
+
+| | r28 | r29 | change |
+| --- | ---: | ---: | ---: |
+| cold 32K-token prompt, first token | 1.87 s | 1.73 s | −7.5 % |
+| cold 128K-token prompt, first token | 8.91 s | 7.72 s | −13 % |
+| 2.2K-token turn over 32K / 100K cached, first token | 0.159 / 0.203 s | 0.142 / 0.184 s | −10 % / −9 % |
+| 2.2K-token turn over 200K cached, first token | 0.285 s | 0.246 s | −13 % (−5 % against the second r28 boot alone, 0.258 s) |
+| decode at 10 agent sessions, fixed work (tok/s of service) | 167.5 | 166.0 | −0.9 %, inside the spread between boots (two boots of r28 differed by 5 % in the overlap screen) |
+
+Values are means of the two boots. Splitting the agent replay's mixed steps too (a 768-token threshold) gained no prefill time and lowered fixed-work decode by 3.8 % ([`abreplay-r29-t768`](bench/results/20261201T124227Z-inkling2-abreplay-r29-t768)), so the threshold stays at 1,536.
+
+**Cost on short fresh prompts**: a lone fresh prompt of 1,536 to 2,048 tokens is one step, which is now split; with nothing else running, the halves only add overhead. The 2K cold cell measured 0.115 s on the second pass of the r29 served boot against 0.108 s on both passes of the r28 one, about 7 ms (two different boots, not a same-session pair); the r29 boot's first pass, its first prefill after the boot, took 0.137 s. Longer prompts run in 2,048-token chunks, so a higher threshold could not avoid this without losing the gain.
+
+**Numerics**: not bit-identical. Splitting a step changes which tokens share each kernel launch, and the drift from r28 on 12 long prompts (greedy, 64 tokens, top-20 logprobs) has a KL mean of 0.0112, with 1 of 12 prompts identical throughout and 24 tokens matched on average before the first difference. That is somewhat above the 0.0086 that the r26 engine drifted between a prompt sent alone and under concurrent load ([fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor)). The result is deterministic per configuration: two boots of each image gave identical dumps, and the 8 short greedy prompts (29 to 56 tokens) matched r28 exactly. Tool-eval (89.5 ± 1.3 against 89.5 ± 2.4 on r28) and GSM8K (94.5 % on both) did not move.
+
+vLLM refuses dual-batch overlap together with LoRA, so `ABLIT=1` turns it off.
 
 ## What the stack is
 
 - **Model**: 24 decoder layers whose middle 12 run three times with shared weights (48 layer applications per token), 128-expert MoE with 8 active, and mostly sliding-window attention with one full-attention layer in six. Experts are NVFP4 in layers 0–19 and MXFP8 in layers 20–23.
 - **Drafter**: DSpark, a 3-layer block drafter that reads target hidden states and proposes 7 tokens per step.
-- **Overlay**: the day-0 image compiles its core library (`_C_stable_libtorch`) for `sm_80`, `sm_89`, `sm_90` and `sm_100` only, with no PTX fallback. Inkling's own Triton and Gluon kernels run on the RTX 5090 (`sm_120`). The overlay in [`docker/`](docker/README.md) checks the SHA-256 of every file it patches at build time. The served image carries two SM120 compatibility fixes, eight serving changes and four upstream vLLM fixes:
+- **Overlay**: the day-0 image compiles its core library (`_C_stable_libtorch`) for `sm_80`, `sm_89`, `sm_90` and `sm_100` only, with no PTX fallback. Inkling's own Triton and Gluon kernels run on the RTX 5090 (`sm_120`). The overlay in [`docker/`](docker/README.md) checks the SHA-256 of every file it patches at build time. The served image carries two SM120 compatibility fixes, nine serving changes and four upstream vLLM fixes:
   - Triton KV-cache scatter for DSpark on SM12x with an unquantized drafter cache (`docker/kv_write_sm120.py`, `docker/patch_dspark.py`) and vLLM's unfused lookup-then-all-reduce path for `VocabParallelEmbedding` at tensor parallel 2 (`docker/patch_embedding.py`).
   - Two small bf16 decode products (loop controllers' down projection and short-conv dynamic taps) moved off cuBLAS onto Triton kernels for selected decode shapes (`docker/decode_sm120.py`, `docker/patch_decode.py`).
   - Decode-aware scheduler step budget (`VLLM_DECODE_STEP_BUDGET=1024`, `docker/patch_sched.py`): caps steps to 1,024 tokens while any stream is decoding and keeps 2,048-token chunks when no stream is decoding.
@@ -221,57 +252,61 @@ The full screen, the gate of the four upstream fixes and the fidelity table are 
   - DSpark RoPE without a window-sized table (`VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1`, `docker/patch_ropetable.py`): the drafter computes its cos/sin from the position inside its kernels from a 256-byte frequency vector, instead of reading an fp32 table with one row per position of the window (512 MiB per card at 1M). The A/B measured 819 more KV blocks per card at 1M (2026-11-22, [`r14-ab`](bench/results/20261122T203506Z-inkling2-r14-ab)).
   - Upstream fixes (r26, [`docker/upstream/`](docker/upstream)): [vllm#70246](https://github.com/vllm-project/vllm/pull/70246) (short-conv prefill tiles that end in padding read the conv cache instead of zeros; the served r14 kernel failed the PR's padded test cases), [#69452](https://github.com/vllm-project/vllm/pull/69452) and [#69288](https://github.com/vllm-project/vllm/pull/69288) (no Triton recompiles for new prompt sizes), [#61087](https://github.com/vllm-project/vllm/pull/61087) (LoRA shrink split-K cap, adapter only).
   - Split-KV and short-tile prefill attention (r28, `docker/patch_prefill_split.py`, [above](#split-kv-prefill-attention)).
+  - FlashInfer PCIe IPC all-reduce kept under vLLM's dual-batch overlap for unsplit steps (r29, `VLLM_INKLING_DBO_KEEP_PCIE=1`, `docker/patch_dbo_keep_pcie.py`, [above](#dual-batch-overlap)).
   - Patch details, guard checks and credits: [`docker/README.md`](docker/README.md).
 
 ## How the numbers are measured
 
-- **Boot and configuration**: Spec-Bench, code at depth, cold prefill, the agent replay, GSM8K and smoke checks ran on one boot of the served defaults (image `sm120-r28`, both prefill flags, 1M window, `inkling-2-mini` only, fair prefill, Rust frontend) at stock power limits on 2026-12-01, right after the Triton warm-up. Tool calling ran on a second boot of the same defaults the same morning. The agent-turn TTFT rows come from the same-day screen (image r26 against r28, two boots each, adapter loaded on all four, [`abreplay-r28`](bench/results/20261201T024215Z-inkling2-abreplay-r28)).
+- **Boot and configuration**: Spec-Bench, code at depth, cold prefill, the agent replay, GSM8K and smoke checks ran on one boot of the served defaults (image `sm120-r29`, both prefill flags, dual-batch overlap, 1M window, `inkling-2-mini` only, fair prefill, Rust frontend) at stock power limits on 2026-12-01, right after the Triton warm-up in that image. Tool calling ran on a second boot of the same defaults right after. The agent-turn TTFT rows come from the same-day screen (image r28 against r29, two boots each, no adapter, [`abreplay-r29`](bench/results/20261201T105924Z-inkling2-abreplay-r29)).
 - **Figures**: [`bench/plot.py`](bench/plot.py) (`uv run bench/plot.py`) generates [`docs/img/decode.svg`](docs/img/decode.svg) and [`docs/img/prefill.svg`](docs/img/prefill.svg) directly from the raw files under [`bench/results/`](bench/results/).
-- **Agent replay**: [`bench/inkling_replay.py`](bench/inkling_replay.py) `--preset pi` replays coding-agent sessions: long-lived conversations that grow with every tool call (preset prompt p10 / p50 / p90 of about 39K / 115K / 202K tokens, mostly prefix-cached), replies of 282 tokens median and short gaps between steps, temperature 1.0, 6 and 10 sessions at once, a 150 s scored window after 150 s of warmup (2026-12-01, [`pi-r28`](bench/results/20261201T091803Z-inkling2-pi-r28)). Aggregate decode is the tokens decoded inside the window divided by its length.
+- **Agent replay**: [`bench/inkling_replay.py`](bench/inkling_replay.py) `--preset pi` replays coding-agent sessions: long-lived conversations that grow with every tool call (preset prompt p10 / p50 / p90 of about 39K / 115K / 202K tokens, mostly prefix-cached), replies of 282 tokens median and short gaps between steps, temperature 1.0, 6 and 10 sessions at once, a 150 s scored window after 150 s of warmup (2026-12-01, [`pi-r29`](bench/results/20261201T132738Z-inkling2-pi-r29)). Aggregate decode is the tokens decoded inside the window divided by its length. Because the requests sent depend on how fast the server answered, these figures move by several percent between boots of one configuration. Screens compare decode with `--fixed-work` instead: every boot sends the same plan of requests (3 warm-up turns, then 20 scored turns per session), and `service_tok_s` divides the scored output tokens by the summed service time of the scored requests.
 - **Agent turn**: [`bench/prefill_turn_probe.py`](bench/prefill_turn_probe.py): a fresh salted code context of 32K / 100K / 200K tokens is sent once to fill the prefix cache, then the same context plus an about 2.2K-token tool output, with one output token; three repetitions per depth, median reported.
-- **Tool calling**: tool-eval-bench 3.0.0, 69 scenarios, 4 trials, temperature 1.0 (the checkpoint's default), 8 in parallel (2026-12-01, [`tooleval30-r28`](bench/results/20261201T095102Z-inkling2-tooleval30-r28)): trial mean 89.5 (standard deviation 2.4), median 90.5. Version 3.0.0 sends each tool-calling turn's reasoning back as `reasoning_content`; 2.1.0 dropped it from the history. On a 2026-11-23 r14 boot, 2.1.0 scored 82.0 (sd 1.4) and 2.1.0 with only that reasoning echo added ([`bench/tooleval_echo.py`](bench/tooleval_echo.py)) 81.5 (sd 1.3), so the echo alone made no measurable difference on this benchmark ([`tooleval-think-r14`](bench/results/20261123T203803Z-inkling2-tooleval-think-r14)); sending every assistant turn's reasoning back also made no difference on 2026-11-26 ([`tooleval-echoall`](bench/results/20261126T020217Z-inkling2-tooleval-echoall)).
-- **GSM8K**: lm-eval 0.4.12 (`local-chat-completions`), 5-shot, first 200 problems, temperature 0, `reasoning_effort` `none`, 4,096-token generation budget and a non-matching stop string so brief reasoning does not truncate answers (2026-12-01, [`quality-r28`](bench/results/20261201T091803Z-inkling2-quality-r28)): 94.5 % flexible extract (standard error 1.6), 66.0 % strict match.
+- **Tool calling**: tool-eval-bench 3.0.0, 69 scenarios, 4 trials, temperature 1.0 (the checkpoint's default), 8 in parallel (2026-12-01, [`tooleval30-r29`](bench/results/20261201T135033Z-inkling2-tooleval30-r29)): trial mean 89.5 (standard deviation 1.3), median 89.5. Version 3.0.0 sends each tool-calling turn's reasoning back as `reasoning_content`; 2.1.0 dropped it from the history. On a 2026-11-23 r14 boot, 2.1.0 scored 82.0 (sd 1.4) and 2.1.0 with only that reasoning echo added ([`bench/tooleval_echo.py`](bench/tooleval_echo.py)) 81.5 (sd 1.3), so the echo alone made no measurable difference on this benchmark ([`tooleval-think-r14`](bench/results/20261123T203803Z-inkling2-tooleval-think-r14)); sending every assistant turn's reasoning back also made no difference on 2026-11-26 ([`tooleval-echoall`](bench/results/20261126T020217Z-inkling2-tooleval-echoall)).
+- **GSM8K**: lm-eval 0.4.12 (`local-chat-completions`), 5-shot, first 200 problems, temperature 0, `reasoning_effort` `none`, 4,096-token generation budget and a non-matching stop string so brief reasoning does not truncate answers (2026-12-01, [`quality-r29`](bench/results/20261201T132738Z-inkling2-quality-r29)): 94.5 % flexible extract (standard error 1.6), 69.0 % strict match.
 
 ### Spec-Bench (`vllm bench serve`)
 
-Measured 2026-12-01 ([`specbench-served-r28`](bench/results/20261201T091901Z-inkling2-specbench-served-r28), driver [`bench/specbench.sh`](bench/specbench.sh), summary [`bench/specbench_summary.py`](bench/specbench_summary.py)): 120-prompt stratified subsets of [Spec-Bench](https://github.com/hemingkx/Spec-Bench) per concurrency ([`bench/inputs/SPEC-BENCH.md`](bench/inputs/SPEC-BENCH.md)), temperature 0, 256 forced output tokens (`--ignore-eos`), 0 failed requests at every concurrency (38,963 input tokens, 30,720 generated tokens per cell). Per-request decode rates are skewed by the drafter's acceptance, so the mean exceeds the median. Decode aggregate is stream count times the mean request decode rate (the benchmark keeps every stream busy); wall-clock output throughput is vLLM's total generated tokens divided by benchmark duration, including prefill, TTFT and request turnover. Spec-Bench prompts are short, so split-KV does not engage on them; the one-stream draft counters equal the 2026-11-22 boot's.
+Measured 2026-12-01 ([`specbench-served-r29`](bench/results/20261201T132820Z-inkling2-specbench-served-r29), driver [`bench/specbench.sh`](bench/specbench.sh), summary [`bench/specbench_summary.py`](bench/specbench_summary.py)): 120-prompt stratified subsets of [Spec-Bench](https://github.com/hemingkx/Spec-Bench) per concurrency ([`bench/inputs/SPEC-BENCH.md`](bench/inputs/SPEC-BENCH.md)), temperature 0, 256 forced output tokens (`--ignore-eos`), 0 failed requests at every concurrency (38,963 input tokens, 30,720 generated tokens per cell). Per-request decode rates are skewed by the drafter's acceptance, so the mean exceeds the median. Decode aggregate is stream count times the mean request decode rate (the benchmark keeps every stream busy); wall-clock output throughput is vLLM's total generated tokens divided by benchmark duration, including prefill, TTFT and request turnover. Spec-Bench prompts are short, so split-KV does not engage on them; the one-stream draft counters (10,377 drafts, 20,448 accepted tokens) equal those of the 2026-11-22 and morning r28 boots.
 
 | Streams | Decode per stream (median / mean) | Decode aggregate | Wall-clock output | Req/s | TTFT p50 / p99 | TPOT p50 / p99 | E2E p50 | Acceptance length |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 378 / 415 tok/s | 415 tok/s | 366.37 tok/s | 1.43 | 32.87 / 95.12 ms | 2.64 / 4.08 ms | 713.30 ms | 2.97 |
-| 4 | 244 / 256 tok/s | 1,022 tok/s | 894.79 tok/s | 3.50 | 56.91 / 154.43 ms | 4.10 / 6.14 ms | 1,114.08 ms | 2.98 |
-| 8 | 186 / 197 tok/s | 1,580 tok/s | 1,368.43 tok/s | 5.35 | 66.18 / 192.87 ms | 5.39 / 8.06 ms | 1,445.61 ms | 2.96 |
-| 16 | 140 / 152 tok/s | 2,428 tok/s | 2,041.43 tok/s | 7.97 | 98.71 / 478.86 ms | 7.16 / 10.46 ms | 1,954.36 ms | 3.00 |
+| 1 | 379 / 416 tok/s | 416 tok/s | 367.04 tok/s | 1.43 | 32.58 / 95.26 ms | 2.64 / 4.07 ms | 712.45 ms | 2.97 |
+| 4 | 250 / 259 tok/s | 1,035 tok/s | 907.83 tok/s | 3.55 | 55.90 / 169.78 ms | 4.00 / 6.10 ms | 1,097.42 ms | 3.02 |
+| 8 | 188 / 201 tok/s | 1,604 tok/s | 1,373.05 tok/s | 5.36 | 67.72 / 200.87 ms | 5.31 / 8.01 ms | 1,431.19 ms | 2.99 |
+| 16 | 140 / 153 tok/s | 2,441 tok/s | 2,037.67 tok/s | 7.96 | 89.20 / 509.52 ms | 7.16 / 10.28 ms | 1,921.58 ms | 3.00 |
 
 ### Code at depth
 
-Measured 2026-12-01 ([`code-r28`](bench/results/20261201T091803Z-inkling2-code-r28), [`bench/headline_inkling.py`](bench/headline_inkling.py) `code`): a shared code context from [ExLlamaV3](https://github.com/turboderp-org/exllamav3) sources cached at 1K / 32K / 64K tokens, a fresh salted tool-output append and a frozen HumanEval task per stream, 400 forced output tokens, temperature 0, `reasoning_effort` `none`. The shared context is verified as a cache hit on every stream. Aggregate is the tokens decoded by all streams during the window in which every stream is decoding, divided by that window's length.
+Measured 2026-12-01 ([`code-r29`](bench/results/20261201T132738Z-inkling2-code-r29), [`bench/headline_inkling.py`](bench/headline_inkling.py) `code`): a shared code context from [ExLlamaV3](https://github.com/turboderp-org/exllamav3) sources cached at 1K / 32K / 64K tokens, a fresh salted tool-output append and a frozen HumanEval task per stream, 400 forced output tokens, temperature 0, `reasoning_effort` `none`. The shared context is verified as a cache hit on every stream. Aggregate is the tokens decoded by all streams during the window in which every stream is decoding, divided by that window's length.
 
 | Cached context | Append | 1 stream | 4 streams: per stream / aggregate | 8 streams: per stream / aggregate | 16 streams: per stream / aggregate |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1K | 2K | 543 tok/s | 285 / 1,152 tok/s | 212 / 1,763 tok/s | 144 / 2,783 tok/s |
-| 32K | 2K | 563 tok/s | 278 / 1,180 tok/s | 202 / 1,797 tok/s | 134 / 2,577 tok/s |
-| 64K | 2K | 541 tok/s | 233 / 966 tok/s | 182 / 1,667 tok/s | 125 / 2,508 tok/s |
-| 1K | 8K | 469 tok/s | 232 / 1,108 tok/s | 152 / 1,865 tok/s | 102 / 1,627 tok/s\* |
-| 32K | 8K | 427 tok/s | 228 / 1,060 tok/s | 149 / 1,595 tok/s | 99 / 1,582 tok/s\* |
-| 64K | 8K | 604 tok/s | 190 / 940 tok/s | 125 / 1,659 tok/s | 84 / 1,337 tok/s\* |
+| 1K | 2K | 436 tok/s | 268 / 1,134 tok/s | 210 / 1,834 tok/s | 144 / 2,731 tok/s |
+| 32K | 2K | 478 tok/s | 280 / 1,148 tok/s | 201 / 1,734 tok/s | 140 / 2,660 tok/s |
+| 64K | 2K | 554 tok/s | 246 / 1,016 tok/s | 187 / 1,601 tok/s | 122 / 2,450 tok/s |
+| 1K | 8K | 528 tok/s | 224 / 1,069 tok/s | 162 / 1,712 tok/s | 106 / 1,694 tok/s\* |
+| 32K | 8K | 655 tok/s | 209 / 1,068 tok/s | 146 / 1,687 tok/s | 93 / 1,487 tok/s\* |
+| 64K | 8K | 495 tok/s | 205 / 1,024 tok/s | 128 / 1,611 tok/s | 85 / 1,365 tok/s\* |
 
 \* With 16 streams and 8K appends, the first streams finish before the last prefill does, so no window has every stream decoding; the aggregate is the sum of the per-stream rates.
 
-One stream's rate varies with the task and the appended code: each cell is one request, and the drafter accepts more on predictable code, so the six one-stream cells range from 427 to 604 tok/s on this boot. Median TTFT is 0.13–0.67 s for one stream; with 16 streams it is 1.1–1.5 s with 2K appends and 4.5–5.7 s with 8K appends, because the prefills queue together behind the decoding streams.
+One stream's rate varies with the task and the appended code: each cell is one request, and the drafter accepts more on predictable code, so the six one-stream cells range from 436 to 655 tok/s on this boot (427 to 604 on the morning's r28 boot). Median TTFT is 0.13–0.48 s for one stream; with 16 streams it is 1.1–1.5 s with 2K appends and 4.4–5.5 s with 8K appends, because the prefills queue together behind the decoding streams.
 
 ### Cold prefill
 
-Measured 2026-12-01 ([`prefill-r28-a`](bench/results/20261201T091803Z-inkling2-prefill-r28-a), [`bench/headline_inkling.py`](bench/headline_inkling.py) `prefill`): fresh salted prompts with zero cached prefix (verified), one at a time, 1 output token; end-to-end rate is prompt tokens divided by client TTFT. A second pass on the same boot is within 0.9 % on every cell ([`prefill-r28-b`](bench/results/20261201T091803Z-inkling2-prefill-r28-b)). Split-KV engages once a prompt's later chunks read 8,192 or more earlier tokens, so the gain grows with length.
+Measured 2026-12-01 ([`prefill-r29-a`](bench/results/20261201T132738Z-inkling2-prefill-r29-a), [`prefill-r29-b`](bench/results/20261201T132738Z-inkling2-prefill-r29-b), [`bench/headline_inkling.py`](bench/headline_inkling.py) `prefill`): fresh salted prompts with zero cached prefix (verified), one at a time, 1 output token; end-to-end rate is prompt tokens divided by client TTFT. Two passes on the same boot, pass a first; the chart and the headline use their mean. Split-KV engages once a prompt's later chunks read 8,192 or more earlier tokens, and dual-batch overlap on every 2,048-token chunk, so most of the gain over the earlier images is at long prompts.
 
-| Prompt tokens | 2,047 | 8,192 | 30,717 | 61,438 | 122,876 | 204,799 | 245,760 |
+| Prompt tokens | 2K | 8K | 30K | 61K | 123K | 205K | 246K |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| TTFT | 0.11 s | 0.44 s | 1.72 s | 3.66 s | 8.26 s | 15.9 s | 20.3 s |
-| Prefill rate | 18,976 | 18,706 | 17,895 | 16,773 | 14,869 | 12,892 | 12,082 tok/s |
+| TTFT, pass a / b | 0.137 / 0.115 s | 0.427 / 0.402 s | 1.51 / 1.65 s | 3.16 / 3.25 s | 7.13 / 7.04 s | 13.8 / 13.9 s | 17.8 / 17.7 s |
+| Prefill rate, pass a / b (tok/s) | 14,965 / 17,856 | 19,206 / 20,367 | 20,315 / 18,648 | 19,438 / 18,919 | 17,231 / 17,459 | 14,877 / 14,763 | 13,773 / 13,866 |
+| Prefill rate, mean (tok/s) | 16,411 | 19,786 | 19,481 | 19,178 | 17,345 | 14,820 | 13,820 |
+
+The passes differ more than on the r28 boot, where they agreed within 0.9 %: pass a's 2K rate is 16 % below pass b's and its 30K rate 9 % above. Pass a's 2K prompt was the first prefill after the boot. Prompts of 1,536 to 2,048 tokens are one split step each, about 7 ms slower than on r28 ([dual-batch overlap](#dual-batch-overlap)).
 
 ## The DFlash2 opt-in
 
-The opt-in r15 image (`scripts/build-image.sh dflash2`; r14 plus the DFlash2 kernels, without the r26 and r28 changes) serves a DFlash2 block-diffusion drafter (`incoai/Inkling-2-Mini-DFlash2`, 0.5B, BF16, 945 MB, fetched
+The opt-in r15 image (`scripts/build-image.sh dflash2`; r14 plus the DFlash2 kernels, without the r26, r28 and r29 changes) serves a DFlash2 block-diffusion drafter (`incoai/Inkling-2-Mini-DFlash2`, 0.5B, BF16, 945 MB, fetched
 by [`scripts/fetch-drafter.sh`](scripts/fetch-drafter.sh)). It is **not** the default: on short prompts it is clearly
 faster, on the agent replay it is slower. Same boot settings, tensor parallel 2, 1M window, both names, 60 prompts per
 cell, forced 256 tokens, temperature 0, A B A B in one session. A is the r14 default image with
@@ -298,9 +333,9 @@ this opt-in arm. None of this was re-measured against the 2026-12-01 served conf
 
 ## Abliterated name
 
-Off by default since 2026-12-01. With `ABLIT=1` the launcher serves a second name with the adapter loaded, `inkling-2-mini-ablit`: the model plus [OpenUncensored/Inkling-2-Mini-Uncensored-LoRA](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored-LoRA) (revision `b328f811`, rank 2, on `attn.wo_ud` of layers 4–23, 865 KB, fetched and checked by [`scripts/fetch-adapter.sh`](scripts/fetch-adapter.sh)). Each request picks a name in its `model` field; both kinds run in the same batches.
+Off by default since 2026-12-01. With `ABLIT=1` the launcher leaves dual-batch overlap off, which vLLM refuses with LoRA, and serves a second name with the adapter loaded, `inkling-2-mini-ablit`: the model plus [OpenUncensored/Inkling-2-Mini-Uncensored-LoRA](https://huggingface.co/OpenUncensored/Inkling-2-Mini-Uncensored-LoRA) (revision `b328f811`, rank 2, on `attn.wo_ud` of layers 4–23, 865 KB, fetched and checked by [`scripts/fetch-adapter.sh`](scripts/fetch-adapter.sh)). Each request picks a name in its `model` field; both kinds run in the same batches.
 
-The rows below were measured on earlier configurations (r13 and r14, adapter loaded) and were not re-measured on the r28 image; r26's LoRA shrink fix (vllm#61087) changes only the adapter's kernel launch. Measured 2026-11-22 on the r13 boot ([`ablit-r13`](bench/results/20261122T192343Z-inkling2-ablit-r13), [`quality-r13`](bench/results/20261122T192343Z-inkling2-quality-r13)):
+The rows below were measured on earlier configurations (r13 and r14, adapter loaded) and were not re-measured on the r28 or r29 image (the `ABLIT=1` profile on r29, with split-KV and without dual-batch overlap, has not been measured); r26's LoRA shrink fix (vllm#61087) changes only the adapter's kernel launch. Measured 2026-11-22 on the r13 boot ([`ablit-r13`](bench/results/20261122T192343Z-inkling2-ablit-r13), [`quality-r13`](bench/results/20261122T192343Z-inkling2-quality-r13)):
 
 | | `inkling-2-mini` | `inkling-2-mini-ablit` |
 | --- | ---: | ---: |
@@ -327,7 +362,7 @@ The rows below were measured on earlier configurations (r13 and r14, adapter loa
 
 ## 1M window
 
-The launcher sets a 1,048,576-token prompt-plus-output limit. The measurements in this section are from earlier configurations (r10, r13 and r14, 2026-11-22) and were not repeated on r28. The first table is a historical r10 comparison of window settings with the adapter loaded. It covers short requests and replay traffic. At 1M, the later r14 A/B recorded 24,553 blocks of 64 tokens per card versus 23,734 on r13. [r10 window summary](bench/results/20261122T180116Z-inkling2-1m-window/summary.json), [r14 A/B](bench/results/20261122T203506Z-inkling2-r14-ab/summary.json)
+The launcher sets a 1,048,576-token prompt-plus-output limit. The measurements in this section are from earlier configurations (r10, r13 and r14, 2026-11-22) and were not repeated on r28 or r29. The first table is a historical r10 comparison of window settings with the adapter loaded. It covers short requests and replay traffic. At 1M, the later r14 A/B recorded 24,553 blocks of 64 tokens per card versus 23,734 on r13. [r10 window summary](bench/results/20261122T180116Z-inkling2-1m-window/summary.json), [r14 A/B](bench/results/20261122T203506Z-inkling2-r14-ab/summary.json)
 
 | | 262,144 window | 1,048,576 window |
 | --- | ---: | ---: |
@@ -345,7 +380,7 @@ The historical r10 latency run sent one request of 1,017,210 tokens with four 25
 | short streams during the 1M prefill (their first token, median) | 58 tok/s (0.95 s) | 68 tok/s (0.93 s) |
 | short streams while the 1M request decodes | 110 tok/s | 107 tok/s |
 
-- Every step carries all running requests together. During the cold prefill each step also carries a slice of the long prompt, whose attention covers everything already read; while the long request decodes, each of its tokens reads the 1M-token history. Both make every shared step longer. The prefill work grows with the square of the length: 28 s at 246K and 417 s at 1.02M on those images; split-KV brought 246K to 20.3 s on 2026-12-01, and the 1M prompt was not re-run.
+- Every step carries all running requests together. During the cold prefill each step also carries a slice of the long prompt, whose attention covers everything already read; while the long request decodes, each of its tokens reads the 1M-token history. Both make every shared step longer. The prefill work grows with the square of the length: 28 s at 246K and 417 s at 1.02M on those images; split-KV and dual-batch overlap brought 246K to 17.8 s on 2026-12-01, and the 1M prompt was not re-run.
 - Later turns of a long session reuse its prefix cache and prefill only what is new.
 - A request near 1M takes about two thirds of the KV pool, so one fits at a time; vLLM admits a request only when its whole prompt fits, without preempting the others.
 - The 1M window is serving capacity. Quality at that length remains unestablished. The archived recall attempt found 0 of 5 planted facts within a 200-token output budget. An over-window prompt got HTTP 400. [Raw 1M summary](bench/results/20261122T180116Z-inkling2-1m-window/summary.json)
@@ -353,6 +388,7 @@ The historical r10 latency run sent one request of 1,017,210 tokens with four 25
 
 ## Output checks and caveats
 
+- **Dual-batch overlap (r29)**: not bit-identical to r28 for prompts with prefill steps of 1,536 or more tokens. Greedy text on 12 long prompts kept 24 of 64 tokens identical on average before diverging (1 of 12 identical throughout), KL mean 0.0112, against 0.0086 for r26 between a prompt alone and under load. Two boots of each image gave identical dumps. The 8 short greedy prompts (29 to 56 tokens) matched r28 (2026-12-01, [screen](bench/results/20261201T105924Z-inkling2-abreplay-r29)).
 - **Split-KV prefill attention (r28)**: not bit-identical to r26 for prompts whose chunks read 8,192 or more cached tokens. Greedy text on 12 long prompts kept 31 of 64 tokens identical on average before diverging (3 of 12 identical throughout), with a KL mean of 0.0088 against r26's own 0.0086 between a prompt alone and under load. Two boots of the same image gave identical dumps, so the change is a fixed rounding difference, not run-to-run noise. Short prompts are unchanged: 8 of 8 greedy outputs matched r26 (2026-12-01, [fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor), [screen](bench/results/20261201T024215Z-inkling2-abreplay-r28)).
 - **Upstream fixes (r26)**: on 11 prompts, three of them long and multi-chunk, greedy and seeded outputs matched r14 on all four gate boots; vllm#70246 changes output only in a prefill tile that ends in padding, which needs concurrent traffic (2026-11-30, [gate](bench/results/20261130T224916Z-inkling2-abreplay-r26-gate)).
 - **Lone requests**. Paired r8 and r10 boots matched all 11 prompts from [`bench/greedy.py`](bench/greedy.py) (`--long`) at temperature 0 and again with a fixed seed. The fair-prefill A/B matched the same 11 prompts. The r13/r14 A/B also matched 11 prompts in each mode. Its one-stream Spec-Bench counters matched at 10,377 drafts and 20,448 accepted tokens. The archive contains counts and final outputs, with no per-draft token capture or unpatched SM120 baseline. [r10 combined](bench/results/20261122T032748Z-inkling2-r10-combined), [fair prefill](bench/results/20261122T092118Z-inkling2-fair-prefill-768), [r14 A/B](bench/results/20261122T203506Z-inkling2-r14-ab/summary.json)
@@ -366,8 +402,9 @@ The historical r10 latency run sent one request of 1,017,210 tokens with four 25
 
 The r4–r10 progression, paired A/B boots and all-reduce comparisons are in [Configuration](docs/CONFIGURATION.md).
 
-- **r13, the previous headline (2026-11-22)**: image r13 (before the four upstream fixes and split-KV), both names served, otherwise the same launch settings. Spec-Bench 416 tok/s on one stream and 2,399 summed over 16 (150 each, 111 ms median first token); cached code at 1K + 2K 519 tok/s on one stream and 2,897 summed over 16; agent replay 524 / 685 tok/s summed at 6 / 10 sessions (first token 0.16 / 0.22 s median); cold prefill 19,012 / 14,830 / 8,724 tok/s at 2K / 61K / 246K (28.2 s at 246K); GSM8K 94.5 %. [Spec-Bench](bench/results/20261122T192436Z-inkling2-specbench-served-r13), [code](bench/results/20261122T192732Z-inkling2-code-r13), [replay](bench/results/20261122T192343Z-inkling2-pi-r13), [prefill](bench/results/20261122T192938Z-inkling2-prefill-r13-a), [quality](bench/results/20261122T192343Z-inkling2-quality-r13)
-- **Live KV capacity (r13, 2026-11-22)**: 8 agents with 96K-token prompts decoding together used 66 % of the pool with nothing preempted, about 1.42M tokens of context at once on 23,734 blocks per card; with 12 such agents, 11 ran together and the 12th waited for room. The served r28 boot has 24,812 blocks per card; its live capacity was not measured. [KV capacity](bench/results/20261122T200911Z-inkling2-kv-capacity-r13)
+- **r28, the morning of 2026-12-01**: image r28 (split-KV prefill and the four upstream fixes, no dual-batch overlap), no adapter, otherwise the same launch settings. Spec-Bench 415 tok/s on one stream and 2,428 summed over 16 (152 each, 99 ms median first token); cached code at 1K + 2K 543 tok/s on one stream and 2,783 summed over 16; agent replay 513 / 833 tok/s summed at 6 / 10 sessions (first token 0.11 / 0.16 s median); cold prefill 18,976 / 16,773 / 12,082 tok/s at 2K / 61K / 246K (20.3 s at 246K); tool-eval 89.5 ± 2.4; GSM8K 94.5 %; 24,812 KV blocks per card. [Spec-Bench](bench/results/20261201T091901Z-inkling2-specbench-served-r28), [code](bench/results/20261201T091803Z-inkling2-code-r28), [replay](bench/results/20261201T091803Z-inkling2-pi-r28), [prefill](bench/results/20261201T091803Z-inkling2-prefill-r28-a), [tool-eval](bench/results/20261201T095102Z-inkling2-tooleval30-r28), [quality](bench/results/20261201T091803Z-inkling2-quality-r28), [boot](bench/results/20261201T091803Z-inkling2-boot-r28)
+- **r13, the headline before (2026-11-22)**: image r13 (before the four upstream fixes and split-KV), both names served, otherwise the same launch settings. Spec-Bench 416 tok/s on one stream and 2,399 summed over 16 (150 each, 111 ms median first token); cached code at 1K + 2K 519 tok/s on one stream and 2,897 summed over 16; agent replay 524 / 685 tok/s summed at 6 / 10 sessions (first token 0.16 / 0.22 s median); cold prefill 19,012 / 14,830 / 8,724 tok/s at 2K / 61K / 246K (28.2 s at 246K); GSM8K 94.5 %. [Spec-Bench](bench/results/20261122T192436Z-inkling2-specbench-served-r13), [code](bench/results/20261122T192732Z-inkling2-code-r13), [replay](bench/results/20261122T192343Z-inkling2-pi-r13), [prefill](bench/results/20261122T192938Z-inkling2-prefill-r13-a), [quality](bench/results/20261122T192343Z-inkling2-quality-r13)
+- **Live KV capacity (r13, 2026-11-22)**: 8 agents with 96K-token prompts decoding together used 66 % of the pool with nothing preempted, about 1.42M tokens of context at once on 23,734 blocks per card; with 12 such agents, 11 ran together and the 12th waited for room. The served r29 boot has 24,950 blocks per card; its live capacity was not measured. [KV capacity](bench/results/20261122T200911Z-inkling2-kv-capacity-r13)
 - **Newcomers (r13, 2026-11-22)**: a short request arriving behind a cold 196K-token prompt got its first token in 0.54 s, a 16K one in 6.65 s (median of 3), and a background stream kept 210 tok/s. [Newcomer](bench/results/20261122T200911Z-inkling2-newcomer-r13)
 
 - **One card**. Drafter-off TP1 at 32K context measured 177 tok/s on one stream and 418 tok/s aggregate at four streams on Spec-Bench (2026-11-21). [Historical TP1 run](bench/results/20261121T014555Z-inkling2-specbench-tp1-nospec-32k)
@@ -379,14 +416,14 @@ The r4–r10 progression, paired A/B boots and all-reduce comparisons are in [Co
 
 | path | contents |
 | --- | --- |
-| [`scripts/build-image.sh`](scripts/build-image.sh) | builds `inkling2-rtx5090:sm120-r28` (or, with `dflash2`, `sm120-r15`) from the pinned day-0 vLLM base image and [`docker/`](docker/README.md) |
+| [`scripts/build-image.sh`](scripts/build-image.sh) | builds `inkling2-rtx5090:sm120-r29` (or, with `dflash2`, `sm120-r15`) from the pinned day-0 vLLM base image and [`docker/`](docker/README.md) |
 | [`scripts/serve.sh`](scripts/serve.sh), [`scripts/fetch-drafter.sh`](scripts/fetch-drafter.sh) | launches the served TP2 + DSpark configuration on `:8000` (warming the Triton cache once per image); fetches and verifies the optional DFlash2 drafter |
-| [`docker/`](docker/README.md) | [`Dockerfile`](docker/Dockerfile) (stages r14, r28, r15), Triton kernels (`kv_write_sm120.py`, `decode_sm120.py`), SHA-checked patch scripts, the four upstream diffs (`upstream/`), the Triton warm-up (`warm_cache.py`), design notes and credits |
-| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | knobs, the r26/r28 screens, r4-to-r10 progression, paired comparisons, all-reduce and one-card measurements, and SM120 day-0 failure modes |
+| [`docker/`](docker/README.md) | [`Dockerfile`](docker/Dockerfile) (stages r14, r15, r28, r29), Triton kernels (`kv_write_sm120.py`, `decode_sm120.py`), SHA-checked patch scripts, the four upstream diffs (`upstream/`), the Triton warm-up (`warm_cache.py`), design notes and credits |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | knobs, the r26/r28/r29 screens, r4-to-r10 progression, paired comparisons, all-reduce and one-card measurements, and SM120 day-0 failure modes |
 | [`bench/specbench.sh`](bench/specbench.sh), [`bench/specbench_summary.py`](bench/specbench_summary.py) | Spec-Bench `vllm bench serve` driver and per-stream / aggregate summary script |
 | [`bench/headline_inkling.py`](bench/headline_inkling.py) | code-at-depth and cold-prefill benchmark driver |
 | [`bench/kv_capacity.py`](bench/kv_capacity.py), [`bench/kv_probe.py`](bench/kv_probe.py) | measures the KV tokens actually held at once against vLLM's own usage metric |
-| [`bench/inkling_replay.py`](bench/inkling_replay.py), [`bench/newcomer.py`](bench/newcomer.py) | coding-agent session replay and the newcomer-behind-a-long-prefill probe |
+| [`bench/inkling_replay.py`](bench/inkling_replay.py), [`bench/newcomer.py`](bench/newcomer.py) | coding-agent session replay (time-window or `--fixed-work`) and the newcomer-behind-a-long-prefill probe |
 | [`bench/prefill_turn_probe.py`](bench/prefill_turn_probe.py), [`bench/fidelity_batch.py`](bench/fidelity_batch.py), [`bench/fidelity_compare.py`](bench/fidelity_compare.py) | agent-turn and cold TTFT probe with a greedy logprob dump; the alone-versus-under-load fidelity floor; the dump comparison (greedy match prefix, KL) |
 | [`bench/greedy.py`](bench/greedy.py), [`bench/batched.py`](bench/batched.py), [`bench/teacher_check.py`](bench/teacher_check.py) | single-request greedy/seeded identity, concurrent batched parity, and drafter teacher-replay checks |
 | [`bench/plot.py`](bench/plot.py) | draws [`docs/img/decode.svg`](docs/img/decode.svg) and [`docs/img/prefill.svg`](docs/img/prefill.svg) from committed raw results |

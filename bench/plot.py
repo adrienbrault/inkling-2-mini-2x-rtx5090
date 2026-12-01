@@ -22,10 +22,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "bench" / "results"
 OUT = ROOT / "docs" / "img"
-SPEC = RES / "20261201T091901Z-inkling2-specbench-served-r28"
+SPEC = RES / "20261201T132820Z-inkling2-specbench-served-r29"
 SPEC_OFF = RES / "20261121T012150Z-inkling2-specbench-nospec-r3"
-CODE = RES / "20261201T091803Z-inkling2-code-r28"
-PREFILL = RES / "20261201T091803Z-inkling2-prefill-r28-a"
+CODE = RES / "20261201T132738Z-inkling2-code-r29"
+PREFILL = [RES / "20261201T132738Z-inkling2-prefill-r29-a", RES / "20261201T132738Z-inkling2-prefill-r29-b"]
 CS = (1, 4, 8, 16)
 CS_OFF = (1, 4, 8)   # the drafter-off run predates the c16 cell
 
@@ -63,7 +63,7 @@ def decode():
         ax.set_ylim(bottom=0)
         ax.grid(alpha=0.3)
     ax1.legend(fontsize=7, loc="upper left")
-    fig.suptitle("Inkling-2-Mini, 2x RTX 5090, TP2 + DSpark, 2026-12-01 (served r28: split-KV prefill, 1M window)", fontsize=10)
+    fig.suptitle("Inkling-2-Mini, 2x RTX 5090, TP2 + DSpark, 2026-12-01 (served r29: split-KV prefill, dual-batch overlap, 1M window)", fontsize=9)
     fig.tight_layout()
     fig.savefig(OUT / "decode.svg")
     print("decode code agg", [round(x) for x in code_a], "per", [round(x) for x in code_p])
@@ -72,22 +72,29 @@ def decode():
 
 
 def prefill():
-    rows = json.loads((PREFILL / "prefill-summary.json").read_text())
+    passes = [json.loads((d / "prefill-summary.json").read_text()) for d in PREFILL]
+    assert all([r["target"] for r in p] == [r["target"] for r in passes[0]] for p in passes)
+    # one line through the mean of the two passes; each pass's own rate as a faint marker
+    rows = [{"prompt_tokens": sum(r["prompt_tokens"] for r in c) / len(c),
+             "e2e_prefill_tok_s": sum(r["e2e_prefill_tok_s"] for r in c) / len(c),
+             "ttft_s": sum(r["ttft_s"] for r in c) / len(c)} for c in zip(*passes)]
     x = [r["prompt_tokens"] / 1000 for r in rows]
     fig, ax1 = plt.subplots(figsize=(7, 4))
+    for p in passes:
+        ax1.plot([r["prompt_tokens"] / 1000 for r in p], [r["e2e_prefill_tok_s"] for r in p], "o", color="#2563eb", alpha=0.3, ms=4)
     ax1.plot(x, [r["e2e_prefill_tok_s"] for r in rows], "o-", color="#2563eb")
     ax1.set_xlabel("prompt tokens (thousands), cold")
-    ax1.set_ylabel("prefill rate, end to end (tok/s)", color="#2563eb")
+    ax1.set_ylabel("prefill rate, end to end (tok/s; line: mean of 2 passes)", color="#2563eb")
     ax1.set_ylim(bottom=0)
     ax2 = ax1.twinx()
     ax2.plot(x, [r["ttft_s"] for r in rows], "s--", color="#b45309")
     ax2.set_ylabel("time to first token (s)", color="#b45309")
     ax2.set_ylim(bottom=0)
     ax1.grid(alpha=0.3)
-    ax1.set_title("Inkling-2-Mini cold prefill, 2x RTX 5090, 2026-12-01 (served r28: split-KV prefill, 1M window)", fontsize=10)
+    ax1.set_title("Inkling-2-Mini cold prefill, 2x RTX 5090, 2026-12-01 (served r29: split-KV prefill, dual-batch overlap)", fontsize=9)
     fig.tight_layout()
     fig.savefig(OUT / "prefill.svg")
-    print("prefill", [(r["prompt_tokens"], r["e2e_prefill_tok_s"], r["ttft_s"]) for r in rows])
+    print("prefill", [(round(r["prompt_tokens"]), round(r["e2e_prefill_tok_s"]), round(r["ttft_s"], 2)) for r in rows])
 
 
 if __name__ == "__main__":
