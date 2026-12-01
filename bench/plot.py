@@ -22,10 +22,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "bench" / "results"
 OUT = ROOT / "docs" / "img"
-SPEC = RES / "20261201T132820Z-inkling2-specbench-served-r29"
+SPEC = RES / "20261201T155025Z-inkling2-specbench-served-r30"
 SPEC_OFF = RES / "20261121T012150Z-inkling2-specbench-nospec-r3"
-CODE = RES / "20261201T132738Z-inkling2-code-r29"
-PREFILL = [RES / "20261201T132738Z-inkling2-prefill-r29-a", RES / "20261201T132738Z-inkling2-prefill-r29-b"]
+CODE = RES / "20261201T154928Z-inkling2-code-r30"
+PREFILL = [RES / "20261201T154928Z-inkling2-prefill-r30-a", RES / "20261201T154928Z-inkling2-prefill-r30-b"]
 CS = (1, 4, 8, 16)
 CS_OFF = (1, 4, 8)   # the drafter-off run predates the c16 cell
 
@@ -63,7 +63,7 @@ def decode():
         ax.set_ylim(bottom=0)
         ax.grid(alpha=0.3)
     ax1.legend(fontsize=7, loc="upper left")
-    fig.suptitle("Inkling-2-Mini, 2x RTX 5090, TP2 + DSpark, 2026-12-01 (served r29: split-KV prefill, dual-batch overlap, 1M window)", fontsize=9)
+    fig.suptitle("Inkling-2-Mini, 2x RTX 5090, TP2 + DSpark, 2026-12-01 (served r30: split-KV prefill, dual-batch overlap, ordered GEMM, 1M window)", fontsize=9)
     fig.tight_layout()
     fig.savefig(OUT / "decode.svg")
     print("decode code agg", [round(x) for x in code_a], "per", [round(x) for x in code_p])
@@ -91,7 +91,7 @@ def prefill():
     ax2.set_ylabel("time to first token (s)", color="#b45309")
     ax2.set_ylim(bottom=0)
     ax1.grid(alpha=0.3)
-    ax1.set_title("Inkling-2-Mini cold prefill, 2x RTX 5090, 2026-12-01 (served r29: split-KV prefill, dual-batch overlap)", fontsize=9)
+    ax1.set_title("Inkling-2-Mini cold prefill, 2x RTX 5090, 2026-12-01 (served r30: split-KV, dual-batch overlap, ordered GEMM)", fontsize=9)
     fig.tight_layout()
     fig.savefig(OUT / "prefill.svg")
     print("prefill", [(round(r["prompt_tokens"]), round(r["e2e_prefill_tok_s"]), round(r["ttft_s"], 2)) for r in rows])
