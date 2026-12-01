@@ -1,0 +1,24 @@
+2026-12-01T02:42:15Z A1 boot: IMAGE=sha256:403c92694838b07c8e10b590dcd001ba56752869b5cca7600ada85871888f06f
+A1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T02:49:04Z A1 pi:6: {'per_stream_decode': 207.3, 'aggregate_decode': 510.7, 'mean_decoding': 2.47, 'ttft_p50_s': 0.16020750999450684, 'ttft_p90_s': 0.7084841728210449, 'prompt_p50': 77220, 'prompt_p90': 148349, 'cached_share': 0.966, 'stalls_ge_0_25s': 1, 'stall_s_total': 0.37, 'acceptance_length': 3.904, 'valid': True}
+2026-12-01T02:54:49Z A1 pi:10: {'per_stream_decode': 146.2, 'aggregate_decode': 701.9, 'mean_decoding': 4.92, 'ttft_p50_s': 0.2438361644744873, 'ttft_p90_s': 0.6796958446502686, 'prompt_p50': 89296, 'prompt_p90': 169489, 'cached_share': 0.979, 'stalls_ge_0_25s': 0, 'stall_s_total': 0, 'acceptance_length': 3.977, 'valid': True}
+2026-12-01T02:57:40Z A1 post: rc=0 
+2026-12-01T02:57:40Z R1 boot: IMAGE=sha256:191c4d4c6b189e4796271f5c6353867c251ad3131d521276538ece4b2fbfbe83 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1
+R1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+R1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T03:05:05Z R1 pi:6: {'per_stream_decode': 235.3, 'aggregate_decode': 529.0, 'mean_decoding': 2.19, 'ttft_p50_s': 0.10958123207092285, 'ttft_p90_s': 0.42114830017089844, 'prompt_p50': 84812, 'prompt_p90': 148310, 'cached_share': 0.967, 'stalls_ge_0_25s': 3, 'stall_s_total': 4.28, 'acceptance_length': 3.809, 'valid': True}
+2026-12-01T03:10:15Z R1 pi:10: {'per_stream_decode': 154.5, 'aggregate_decode': 800.6, 'mean_decoding': 5.24, 'ttft_p50_s': 0.1744692325592041, 'ttft_p90_s': 0.5655536651611328, 'prompt_p50': 93810, 'prompt_p90': 169017, 'cached_share': 0.974, 'stalls_ge_0_25s': 3, 'stall_s_total': 9.89, 'acceptance_length': 3.85, 'valid': True}
+2026-12-01T03:12:32Z R1 post: rc=0 
+2026-12-01T03:12:32Z R2 boot: IMAGE=sha256:191c4d4c6b189e4796271f5c6353867c251ad3131d521276538ece4b2fbfbe83 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1
+R2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+R2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T03:19:33Z R2 pi:6: {'per_stream_decode': 272.3, 'aggregate_decode': 540.9, 'mean_decoding': 1.97, 'ttft_p50_s': 0.11293292045593262, 'ttft_p90_s': 0.4363367557525635, 'prompt_p50': 84016, 'prompt_p90': 148340, 'cached_share': 0.968, 'stalls_ge_0_25s': 0, 'stall_s_total': 0, 'acceptance_length': 4.039, 'valid': True}
+2026-12-01T03:24:45Z R2 pi:10: {'per_stream_decode': 156.0, 'aggregate_decode': 858.6, 'mean_decoding': 5.39, 'ttft_p50_s': 0.15926408767700195, 'ttft_p90_s': 0.4915163516998291, 'prompt_p50': 92524, 'prompt_p90': 169017, 'cached_share': 0.975, 'stalls_ge_0_25s': 5, 'stall_s_total': 20.76, 'acceptance_length': 3.947, 'valid': True}
+2026-12-01T03:27:02Z R2 post: rc=0 
+2026-12-01T03:27:02Z A2 boot: IMAGE=sha256:403c92694838b07c8e10b590dcd001ba56752869b5cca7600ada85871888f06f
+A2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T03:33:45Z A2 pi:6: {'per_stream_decode': 217.1, 'aggregate_decode': 512.5, 'mean_decoding': 2.39, 'ttft_p50_s': 0.14841055870056152, 'ttft_p90_s': 0.6012706756591797, 'prompt_p50': 77783, 'prompt_p90': 148349, 'cached_share': 0.966, 'stalls_ge_0_25s': 1, 'stall_s_total': 0.37, 'acceptance_length': 3.972, 'valid': True}
+2026-12-01T03:39:32Z A2 pi:10: {'per_stream_decode': 144.2, 'aggregate_decode': 691.9, 'mean_decoding': 4.9, 'ttft_p50_s': 0.2218320369720459, 'ttft_p90_s': 0.8132169246673584, 'prompt_p50': 92453, 'prompt_p90': 170833, 'cached_share': 0.98, 'stalls_ge_0_25s': 0, 'stall_s_total': 0, 'acceptance_length': 3.848, 'valid': True}
+2026-12-01T03:42:23Z A2 post: rc=0 

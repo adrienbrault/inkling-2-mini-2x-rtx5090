@@ -1,0 +1,29 @@
+{
+ "r26 alone vs loaded": {
+  "prompts": 12,
+  "full_match": 0,
+  "match_prefix_mean": 25.8,
+  "kl_mean": 0.008638,
+  "kl_p99": 0.06093,
+  "kl_max": 0.395434,
+  "positions": 321
+ },
+ "r28 alone vs loaded": {
+  "prompts": 12,
+  "full_match": 0,
+  "match_prefix_mean": 34.8,
+  "kl_mean": 0.00869,
+  "kl_p99": 0.081246,
+  "kl_max": 0.097134,
+  "positions": 430
+ },
+ "r26 alone vs r28 alone": {
+  "prompts": 12,
+  "full_match": 3,
+  "match_prefix_mean": 31.1,
+  "kl_mean": 0.008801,
+  "kl_p99": 0.091177,
+  "kl_max": 0.14607,
+  "positions": 382
+ }
+}
