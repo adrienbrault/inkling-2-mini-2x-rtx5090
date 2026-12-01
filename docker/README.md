@@ -21,6 +21,16 @@ unquantized KV cache only: on SM12x an fp8 drafter cache is refused at startup i
 The target's cache can be fp8 (Inkling's own kernels write it); `scripts/serve.sh` keeps the drafter's in bf16 with
 `"kv_cache_dtype":"auto"` in the speculative config.
 
+## Images
+
+[`Dockerfile`](Dockerfile) has three stages, and [`scripts/build-image.sh`](../scripts/build-image.sh) builds the two that are served:
+
+| Stage | Contents | Tag | Served by |
+| --- | --- | --- | --- |
+| `r14` | the day-0 base plus the patches from `patch_dspark.py` to `patch_ropetable.py` below | not tagged | (common base of the two others) |
+| `r28` | `r14` + the four upstream fixes in [`upstream/`](upstream) (r26) + `patch_prefill_split.py` (r28) | `inkling2-rtx5090:sm120-r28` | `scripts/serve.sh` with the default DSpark drafter (measured 2026-12-01) |
+| `r15` | `r14` + `patch_dflash2_sm120.py` | `inkling2-rtx5090:sm120-r15` | `DRAFTER=dflash2` (`scripts/build-image.sh dflash2`, measured 2026-11-24) |
+
 ## Patch order
 
 Paths below are relative to the installed `vllm` package. `None` in the predecessor column means the patch hashes the clean base file. The Dockerfile copies `kv_write_sm120.py` and `decode_sm120.py` into `models/inkling2/nvidia/ops/` before applying the patches.
@@ -36,7 +46,9 @@ Paths below are relative to the installed `vllm` package. `None` in the predeces
 | `patch_draftshard.py` | `models/inkling2/nvidia/dspark.py`, `models/inkling2/speculator.py`, `v1/worker/gpu/model_runner.py`. Hashes `v1/worker/gpu/sample/gumbel.py` and uses it to generate `v1/worker/gpu/sample/inkling_draftshard.py`. | `patch_dspark.py` for DSpark, `patch_bss.py` for the speculator | `VLLM_INKLING_DRAFT_SHARD=1` with a supported TP2 DSpark layout and batch-sharded sampling. | Optional performance patch. |
 | `patch_lora.py` | `models/inkling2/nvidia/lora.py`, `models/inkling2/nvidia/model.py`. The build also checks vLLM's Punica metadata keeps its `no_lora_flag_cpu` contract. | `patch_bss.py` (hashes `model.py` after it) | `VLLM_INKLING_LORA_SKIP=1` skips the attention LoRA delta in steps with no adapter request; `VLLM_INKLING_LORA_HEAD=1` keeps the Inkling logits head when `lm_head` is not a LoRA target. Both only matter with `--enable-lora`. | Optional performance patch (r13). Do not combine with `--specialize-active-lora`. |
 | `patch_ropetable.py` | `models/inkling2/nvidia/dspark.py`, `models/inkling2/nvidia/ops/dspark.py` | `patch_dspark.py` and `patch_draftshard.py` (hashes `dspark.py` after them) | `VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1` at model load. | Optional memory patch (r14). |
-| `patch_dflash2_sm120.py` | `model_executor/models/qwen3_dflash.py`, `model_executor/models/qwen3_dflash2.py`, `_custom_ops.py`, `v1/worker/gpu/spec_decode/dflash/utils.py` | None (hashes the clean base files) | `VLLM_INKLING_DFLASH2_SM120=1`, `"attention_backend":"TRITON_ATTN"`, `--ir-op-priority` on native norms and RoPE, `--compilation-config {"custom_ops":["-silu_and_mul"]}` (all set by `scripts/serve.sh` for `DRAFTER=dflash2`). | Required for the DFlash2 drafter on the pinned SM120 base. |
+| `upstream/pr70246.diff`, `pr69452.diff`, `pr69288.diff`, `pr61087.diff` (stage `r28`, applied with `patch -F0`) | `models/inkling2/nvidia/ops/sconv.py`, `models/inkling2/nvidia/ops/attention_sm90.py`, `models/inkling2/nvidia/ops/trtllm_bmm.py`, `lora/ops/triton_ops/lora_shrink_op.py` | None: no earlier patch edits these files; `patch` refuses any hunk that does not apply exactly | None. #70246 fixes short-conv prefill tiles that end in padding; #69452 and #69288 stop Triton from recompiling these kernels for new prompt sizes; #61087 caps the LoRA shrink split-K (adapter only). | Required by `patch_prefill_split.py`, which pins the #69452 output of `attention_sm90.py`. |
+| `patch_prefill_split.py` (stage `r28`) | `models/inkling2/nvidia/attention.py` (three insertions); writes `models/inkling2/nvidia/ops/attention_prefill_sm120.py`. Reads `ops/attention_sm90.py` and `ops/attention.py` without editing them. | `pr69452.diff` for `attention_sm90.py`; the two other inputs are the base files. It also pins both outputs. | `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1`, both default off; any other value fails the boot. | Optional performance patch (r28), on in `scripts/serve.sh`. |
+| `patch_dflash2_sm120.py` (stage `r15`) | `model_executor/models/qwen3_dflash.py`, `model_executor/models/qwen3_dflash2.py`, `_custom_ops.py`, `v1/worker/gpu/spec_decode/dflash/utils.py` | None (hashes the clean base files) | `VLLM_INKLING_DFLASH2_SM120=1`, `"attention_backend":"TRITON_ATTN"`, `--ir-op-priority` on native norms and RoPE, `--compilation-config {"custom_ops":["-silu_and_mul"]}` (all set by `scripts/serve.sh` for `DRAFTER=dflash2`). | Required for the DFlash2 drafter on the pinned SM120 base. |
 
 The guards expect each replacement anchor exactly once in the input. The DFlash2 block parses its four files and checks
 the switch, the RoPE anchor, the grouped norm, the cache shim, the embedding-norm attach and the selector softcap. The
@@ -76,8 +88,39 @@ core cannot serve as the reference on SM120, because its non-neox rotary has no 
 `"kv_cache_dtype":"auto"` (bf16) for the same reason: the scatter covers unquantized caches only, while the target keeps
 fp8.
 
-The r15 image is also safe for the DSpark recipe: every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`, and the
-extra flags are inert on that path. `DRAFTER=dspark` reproduces the r14 recipe on the same image.
+Every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`. The r15 image has none of the r26 or r28 changes; the
+DSpark default is served from the separate r28 image.
+
+## Upstream fixes (r26)
+
+Four vLLM pull requests, applied as their `vllm/` hunks only (tests dropped), verbatim in [`upstream/`](upstream):
+
+| Pull request | Status when taken (2026-11-30) | What it changes |
+| --- | --- | --- |
+| [vllm#70246](https://github.com/vllm-project/vllm/pull/70246) | merged, `da11057ed9` | Short-conv prefill: a tile that ends in padding tokens now reads the conv cache instead of zeros. The served r14 kernel had the bug: the PR's `test_short_conv_chunked_matches_full_sequence` failed its two padded cases on r14 and passed on r26 ([test](../bench/results/20261130T224907Z-inkling2-r26-test)). |
+| [vllm#69452](https://github.com/vllm-project/vllm/pull/69452) | merged, `0ee12948bc` | `do_not_specialize_on_alignment` on the attention kernel and two short-conv prologue kernels, so new prompt sizes do not trigger Triton recompiles mid-request. Kernels unchanged. |
+| [vllm#69288](https://github.com/vllm-project/vllm/pull/69288) | open, head `31e6bb2164` | The same for the expert-routing plan in `ops/trtllm_bmm.py` (its CTA bound is rounded up to a power of two). |
+| [vllm#61087](https://github.com/vllm-project/vllm/pull/61087) | merged, `a53e0a0516` | LoRA shrink split-K capped at `cdiv(K, BLOCK_K)`. Reached only with the adapter loaded. |
+
+The gate on 2026-11-30 (four boots, A U U A, then-served configuration with the adapter loaded) matched greedy and seeded outputs on 11 prompts on every boot and measured the same speed within the spread between same-image boots ([gate](../bench/results/20261130T224916Z-inkling2-abreplay-r26-gate)).
+
+## Split-KV prefill attention (r28)
+
+Inkling-2-Mini's full-attention layers (one in six; 8 of the 48 layer applications per token) read every earlier token. When a coding agent sends a 2K-token tool output on top of a 100K-token cached conversation, the prefill of that turn is dominated by these layers: the 2026-11-30 profile put 62 % of such a turn in attention. The day-0 kernel gives each tile of query rows one CTA that walks all the keys, so a 2,048-token chunk is 196 CTAs (two waves on 170 SMs) and the 93-token tail of a turn is 12 CTAs, leaving most of the GPU idle.
+
+`patch_prefill_split.py` adds a second kernel, generated from the day-0 one, and a planner:
+
+- **`VLLM_INKLING_PREFILL_SPLIT=1`**: for chunks whose deepest request has at least 8,192 keys, the keys are split S ways (S from a wave plan over the live CTAs, at most 31 and never 16), each split writes a partial result, and the decode path's existing combine kernel merges them and applies the gate and sink. The key blocks that lie beyond the relative-bias extent of every row in the tile run a bias-free loop. Below 8,192 keys and on sliding-window layers nothing changes.
+- **`VLLM_INKLING_PREFILL_SHORT=1`**: short single-request chunks whose 64-row grid fits one wave use 64-row tiles of the same day-0 kernel. Bitwise.
+- **Both off**: the day-0 branch after one attribute read.
+
+On one RTX 5090 the attention call for a 93-token tail over 128K cached keys went from 9,069 to 566 us and a 2,048-token chunk from 18,056 to 8,692 us ([bench](../bench/results/20261201T015020Z-inkling2-prefill-attn-bench)).
+
+**Numerics.** Split-KV merges partial softmax sums in a different fp32 order, so it is not bit-identical: about half of the bf16 attention outputs differ in the last bit, the distance to an fp32 reference is the same as the day-0 kernel's, and the GPU test passed 45 of 45 case-trials, with every row within one bf16 row-ulp of the day-0 kernel and the merged log-sum-exp within 4.3e-6 of its fp32 value ([test](../bench/results/20261201T034300Z-inkling2-r28-gpu-test)). End to end, the greedy and logprob drift between r26 and r28 on 12 long prompts (KL mean 0.0088) equals the drift r26 already shows between a prompt sent alone and the same prompt under concurrent load (0.0086) ([fidelity floor](../bench/results/20261201T034351Z-inkling2-fidelity-floor)).
+
+**Compiles.** The split kernel's combine step has one Triton variant per split count. Compiled on first use they stall requests for seconds, so [`warm_cache.py`](warm_cache.py) launches all 129 variants once through the image's own code into the mounted Triton cache; `scripts/serve.sh` runs it on one GPU before the first boot of each image and window.
+
+**Generated file.** The served image's `attention_prefill_sm120.py` (sha256 `da0eb12f...`) differs from the one this patch generates (`3e0dd998...`) in two comment lines that named the author's working files; the code is identical, and `attention.py` matches byte for byte (`e222242c...`).
 
 ## Decode products moved off cuBLAS
 
@@ -98,4 +141,4 @@ The historical r8/r10 comparison matched 11 lone-request outputs with greedy and
 
 ## Credits
 
-The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.
+The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The r26 layer applies four vLLM pull requests and r28's split-KV design follows the idea of [vllm#70582](https://github.com/vllm-project/vllm/pull/70582) (split-KV prefill for a short chunk over a long cached prefix); both are credited in [`THIRD_PARTY.md`](../THIRD_PARTY.md). The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.

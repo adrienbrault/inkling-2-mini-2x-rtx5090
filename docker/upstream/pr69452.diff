@@ -1,0 +1,35 @@
+diff --git a/vllm/models/inkling2/nvidia/ops/attention_sm90.py b/vllm/models/inkling2/nvidia/ops/attention_sm90.py
+index 8f53630cb395..c1bbac688545 100644
+--- a/vllm/models/inkling2/nvidia/ops/attention_sm90.py
++++ b/vllm/models/inkling2/nvidia/ops/attention_sm90.py
+@@ -56,7 +56,7 @@ def _load_fp8_kv(ptr, offsets, mask, dtype: tl.constexpr, D: tl.constexpr):
+     return tl.interleave(lo, hi).to(dtype)
+ 
+ 
+-@triton.jit
++@triton.jit(do_not_specialize_on_alignment=["SeqLens", "num_tokens", "stride_lse_h"])
+ def _rel_attention_kernel(
+     Q,
+     K,
+diff --git a/vllm/models/inkling2/nvidia/ops/sconv.py b/vllm/models/inkling2/nvidia/ops/sconv.py
+index 1b03791277e5..06a188264ec2 100644
+--- a/vllm/models/inkling2/nvidia/ops/sconv.py
++++ b/vllm/models/inkling2/nvidia/ops/sconv.py
+@@ -496,7 +496,7 @@ def shift_rel_proj(rel_proj: torch.Tensor, is_local: bool) -> torch.Tensor:
+     return torch.cat([proj.masked_fill(outside[:, None], 0), pad], 1).contiguous()
+ 
+ 
+-@triton.jit
++@triton.jit(do_not_specialize_on_alignment=["T"])
+ def _attn_prologue_kernel(
+     k_ptr,  # [T, H * D] K projection
+     v_ptr,  # [T, H * D] V projection
+@@ -647,7 +647,7 @@ def _attn_prologue_kernel(
+         )
+ 
+ 
+-@triton.jit
++@triton.jit(do_not_specialize_on_alignment=["T"])
+ def _qr_rel_kernel(
+     q_ptr,
+     r_ptr,
