@@ -27,15 +27,6 @@ device NVIDIA GeForce RTX 5090, torch 2.14.0+cu130, NCCL 2.31.2, backend vllm-py
 | long_cta_k16384/hi | 5 | 416 | 466 | -9.83 | 450 | 56 |
 | long_cta_k16384/lo | 5 | 415 | 477 | -12.34 | 456 | 73 |
 
-## D1. concurrency_fi (default)
-
-| probe | gemm us | ar us | both us | overlap eff | ar conc us | gemm conc us |
-|---|---|---|---|---|---|---|
-| oproj_chain/hi | 289 | 374 | 436 | 0.78 | 413 | 396 |
-| oproj_chain/lo | 289 | 373 | 463 | 0.69 | 411 | 329 |
-| long_cta_k16384/hi | 10 | 372 | 425 | -4.37 | 402 | 78 |
-| long_cta_k16384/lo | 10 | 372 | 424 | -4.33 | 407 | 73 |
-
 ## D1. concurrency_nccl (proto_simple)
 
 | probe | gemm us | ar us | both us | overlap eff | ar conc us | gemm conc us |
