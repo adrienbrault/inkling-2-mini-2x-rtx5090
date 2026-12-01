@@ -25,7 +25,8 @@
 # With DSpark at TP2 it sets VLLM_INKLING_PREFILL_SPLIT=1 (split-KV prefill attention over >= 8K cached keys; not
 # bitwise, see README "Split-KV prefill attention") and VLLM_INKLING_PREFILL_SHORT=1 (bitwise 64-row tiles for short
 # chunks). Before the first boot of an image it runs docker/warm_cache.py on one GPU, which compiles every Triton
-# variant those flags can launch into CACHE_DIR, so none compiles on the request path (WARM_CACHE=0 skips it).
+# variant those flags can launch into CACHE_DIR, so their first use does not compile on the request path
+# (WARM_CACHE=0 skips it).
 set -euo pipefail
 
 die() { printf 'serve.sh: %s\n' "$*" >&2; exit 1; }
@@ -209,7 +210,8 @@ mkdir -p -- "$CACHE_DIR" && [[ -r $CACHE_DIR && -w $CACHE_DIR && -x $CACHE_DIR ]
 CACHE_DIR=$(mount_path "$CACHE_DIR") || die "CACHE_DIR cannot be mounted (check access and colons in its path)"
 
 # One-time Triton warm-up for the r28 prefill kernels, per image and window: compiles every variant into CACHE_DIR on
-# the first selected GPU (about 15 s on the measurement host, then cache hits), so no request waits for a compile.
+# the first selected GPU (about 15 s on the measurement host, then cache hits), so the split kernels' first use does not
+# compile on the request path.
 if [[ $WARM_CACHE == 1 && ($VLLM_INKLING_PREFILL_SPLIT == 1 || $VLLM_INKLING_PREFILL_SHORT == 1) ]]; then
   image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE") || die "cannot inspect image $IMAGE"
   image_id=${image_id#sha256:}
