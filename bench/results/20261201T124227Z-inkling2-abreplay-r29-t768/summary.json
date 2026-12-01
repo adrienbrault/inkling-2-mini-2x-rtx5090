@@ -1,0 +1,126 @@
+{
+ "arms": {
+  "A1": {
+   "ttft": {
+    "turn_ttft_median": {
+     "32000": 0.1564,
+     "100000": 0.1973,
+     "200000": 0.2613
+    },
+    "cold_ttft": {
+     "32000": 1.8764,
+     "128000": 8.9166
+    }
+   },
+   "fixed_pi10": {
+    "service_tok_s": 163.13,
+    "per_stream_decode": 186.6,
+    "aggregate_decode": 607.7,
+    "acceptance_length": 3.71,
+    "work_hash": "aa67cbe755e2980075cd3104d38b29807561e061d446c3c9ef32dac84341b45b",
+    "valid": true
+   }
+  },
+  "K1": {
+   "ttft": {
+    "turn_ttft_median": {
+     "32000": 0.1455,
+     "100000": 0.1809,
+     "200000": 0.2445
+    },
+    "cold_ttft": {
+     "32000": 1.899,
+     "128000": 7.7102
+    }
+   },
+   "fixed_pi10": {
+    "service_tok_s": 154.01,
+    "per_stream_decode": 174.7,
+    "aggregate_decode": 590.7,
+    "acceptance_length": 3.67,
+    "work_hash": "aa67cbe755e2980075cd3104d38b29807561e061d446c3c9ef32dac84341b45b",
+    "valid": true
+   }
+  },
+  "K2": {
+   "ttft": {
+    "turn_ttft_median": {
+     "32000": 0.1447,
+     "100000": 0.1794,
+     "200000": 0.2457
+    },
+    "cold_ttft": {
+     "32000": 1.7341,
+     "128000": 7.6615
+    }
+   },
+   "fixed_pi10": {
+    "service_tok_s": 149.86,
+    "per_stream_decode": 176.8,
+    "aggregate_decode": 576.1,
+    "acceptance_length": 3.721,
+    "work_hash": "aa67cbe755e2980075cd3104d38b29807561e061d446c3c9ef32dac84341b45b",
+    "valid": true
+   }
+  },
+  "A2": {
+   "ttft": {
+    "turn_ttft_median": {
+     "32000": 0.1594,
+     "100000": 0.1983,
+     "200000": 0.2583
+    },
+    "cold_ttft": {
+     "32000": 1.8744,
+     "128000": 8.9204
+    }
+   },
+   "fixed_pi10": {
+    "service_tok_s": 152.58,
+    "per_stream_decode": 181.0,
+    "aggregate_decode": 597.7,
+    "acceptance_length": 3.64,
+    "work_hash": "aa67cbe755e2980075cd3104d38b29807561e061d446c3c9ef32dac84341b45b",
+    "valid": true
+   }
+  }
+ },
+ "fidelity": {
+  "A1 vs A2": {
+   "prompts": 12,
+   "full_match": 12,
+   "match_prefix_mean": 64.0,
+   "kl_mean": 0.0,
+   "kl_p99": 0.0,
+   "kl_max": 0.0,
+   "positions": 768
+  },
+  "K1 vs K2": {
+   "prompts": 12,
+   "full_match": 12,
+   "match_prefix_mean": 64.0,
+   "kl_mean": 0.0,
+   "kl_p99": 0.0,
+   "kl_max": 0.0,
+   "positions": 768
+  },
+  "A1 vs K1": {
+   "prompts": 12,
+   "full_match": 1,
+   "match_prefix_mean": 22.9,
+   "kl_mean": 0.012073,
+   "kl_p99": 0.12504,
+   "kl_max": 0.159539,
+   "positions": 286
+  },
+  "A2 vs K2": {
+   "prompts": 12,
+   "full_match": 1,
+   "match_prefix_mean": 22.9,
+   "kl_mean": 0.012073,
+   "kl_p99": 0.12504,
+   "kl_max": 0.159539,
+   "positions": 286
+  }
+ }
+}

@@ -1,0 +1,16 @@
+2026-12-01T12:42:27Z A1 boot: (defaults)
+A1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T12:52:34Z A1 post: rc=0 
+2026-12-01T12:52:34Z K1 boot: IMAGE=sha256:06e9a786329d8e6037f164f0a4fc4ba97c4b5ab275ffcf74647769c7a048b569 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1 XARGS=--enable-batch-sharded-sampling|--block-size|64|--long-prefill-token-threshold|768|--long-prefill-token-threshold-adaptive|--enable-dbo|--dbo-schedule|all-reduce-overlap|--dbo-prefill-token-threshold|768|--dbo-decode-token-threshold|1000000
+K1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+K1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T13:02:53Z K1 post: rc=0 
+2026-12-01T13:02:53Z K2 boot: IMAGE=sha256:06e9a786329d8e6037f164f0a4fc4ba97c4b5ab275ffcf74647769c7a048b569 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1 XARGS=--enable-batch-sharded-sampling|--block-size|64|--long-prefill-token-threshold|768|--long-prefill-token-threshold-adaptive|--enable-dbo|--dbo-schedule|all-reduce-overlap|--dbo-prefill-token-threshold|768|--dbo-decode-token-threshold|1000000
+K2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+K2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T13:13:19Z K2 post: rc=0 
+2026-12-01T13:13:19Z A2 boot: (defaults)
+A2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T13:23:34Z A2 post: rc=0 

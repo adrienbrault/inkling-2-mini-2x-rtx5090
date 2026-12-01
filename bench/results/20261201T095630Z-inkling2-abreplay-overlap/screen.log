@@ -1,0 +1,24 @@
+2026-12-01T09:56:30Z A1 boot: (defaults)
+A1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:06:19Z A1 post: rc=0 
+2026-12-01T10:06:19Z N1 boot: DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|NCCL_MIN_NCHANNELS=16|NCCL_MAX_NCHANNELS=16
+N1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+N1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:17:40Z N1 post: rc=0 
+2026-12-01T10:17:40Z D1 boot: XARGS=--enable-batch-sharded-sampling|--block-size|64|--long-prefill-token-threshold|768|--long-prefill-token-threshold-adaptive|--enable-dbo|--dbo-schedule|all-reduce-overlap|--dbo-prefill-token-threshold|1536|--dbo-decode-token-threshold|1000000
+D1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+D1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:27:30Z D1 post: rc=0 
+2026-12-01T10:27:30Z D2 boot: XARGS=--enable-batch-sharded-sampling|--block-size|64|--long-prefill-token-threshold|768|--long-prefill-token-threshold-adaptive|--enable-dbo|--dbo-schedule|all-reduce-overlap|--dbo-prefill-token-threshold|1536|--dbo-decode-token-threshold|1000000
+D2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+D2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:37:38Z D2 post: rc=0 
+2026-12-01T10:37:38Z N2 boot: DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|NCCL_MIN_NCHANNELS=16|NCCL_MAX_NCHANNELS=16
+N2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+N2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:47:40Z N2 post: rc=0 
+2026-12-01T10:47:40Z A2 boot: (defaults)
+A2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T10:57:55Z A2 post: rc=0 
