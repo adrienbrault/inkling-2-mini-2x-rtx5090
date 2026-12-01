@@ -1,0 +1,20 @@
+2026-12-01T15:00:40Z A1 boot: (defaults)
+A1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T15:10:53Z A1 post: rc=0 
+A1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 180.7, "aggregate": 1591.9, "ttft_median_ms": 68.3, "wall_output_tok_s": 1379.2}
+2026-12-01T15:11:22Z O1 boot: IMAGE=sha256:18d0778523fd9a4da18543731c39153224aca52dfef9491c8dc93a11f9c2b1cf DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1|VLLM_INKLING_ORDERED_GEMM=1
+O1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+O1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T15:21:49Z O1 post: rc=0 
+O1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 191.5, "aggregate": 1625.8, "ttft_median_ms": 66.0, "wall_output_tok_s": 1396.1}
+2026-12-01T15:22:17Z O2 boot: IMAGE=sha256:18d0778523fd9a4da18543731c39153224aca52dfef9491c8dc93a11f9c2b1cf DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1|VLLM_INKLING_ORDERED_GEMM=1
+O2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+O2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T15:32:09Z O2 post: rc=0 
+O2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 189.3, "aggregate": 1645.3, "ttft_median_ms": 67.0, "wall_output_tok_s": 1402.0}
+2026-12-01T15:32:37Z A2 boot: (defaults)
+A2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+A2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+2026-12-01T15:42:24Z A2 post: rc=0 
+A2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 182.8, "aggregate": 1575.6, "ttft_median_ms": 69.3, "wall_output_tok_s": 1355.2}

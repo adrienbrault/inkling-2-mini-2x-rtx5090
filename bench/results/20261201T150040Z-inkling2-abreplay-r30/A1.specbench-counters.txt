@@ -1,0 +1,2 @@
+{"c": 8, "drafts": 10317.0, "accepted": 20488.0, "mean_acceptance_length": 2.986}
+c8: Output token throughput (tok/s): 1379.21 ;Median TTFT (ms): 68.30 ;Mean TPOT (ms): 5.36 ;
