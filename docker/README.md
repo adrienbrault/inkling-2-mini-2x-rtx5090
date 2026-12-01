@@ -23,13 +23,14 @@ The target's cache can be fp8 (Inkling's own kernels write it); `scripts/serve.s
 
 ## Images
 
-[`Dockerfile`](Dockerfile) has four stages, and [`scripts/build-image.sh`](../scripts/build-image.sh) builds the two that are served:
+[`Dockerfile`](Dockerfile) has five stages, and [`scripts/build-image.sh`](../scripts/build-image.sh) builds the two that are served:
 
 | Stage | Contents | Tag | Served by |
 | --- | --- | --- | --- |
 | `r14` | the day-0 base plus the patches from `patch_dspark.py` to `patch_ropetable.py` below | not tagged | (common base of the others) |
 | `r28` | `r14` + the four upstream fixes in [`upstream/`](upstream) (r26) + `patch_prefill_split.py` (r28) | not tagged by the build script (`--target r28` builds it) | the DSpark default on the morning of 2026-12-01; base of `r29` |
-| `r29` | `r28` + `patch_dbo_keep_pcie.py` (r29) | `inkling2-rtx5090:sm120-r29` | `scripts/serve.sh` with the default DSpark drafter (measured 2026-12-01) |
+| `r29` | `r28` + `patch_dbo_keep_pcie.py` (r29) | not tagged by the build script (`--target r29` builds it) | the DSpark default on the afternoon of 2026-12-01; base of `r30` |
+| `r30` | `r29` + `patch_ordered_gemm.py` and the GEMM gate `gpu_gate_gemm.py` at `/opt/inkling2/` (r30) | `inkling2-rtx5090:sm120-r30` | `scripts/serve.sh` with the default DSpark drafter (measured 2026-12-01) |
 | `r15` | `r14` + `patch_dflash2_sm120.py` | `inkling2-rtx5090:sm120-r15` | `DRAFTER=dflash2` (`scripts/build-image.sh dflash2`, measured 2026-11-24) |
 
 ## Patch order
@@ -50,6 +51,7 @@ Paths below are relative to the installed `vllm` package. `None` in the predeces
 | `upstream/pr70246.diff`, `pr69452.diff`, `pr69288.diff`, `pr61087.diff` (stage `r28`, applied with `patch -F0`) | `models/inkling2/nvidia/ops/sconv.py`, `models/inkling2/nvidia/ops/attention_sm90.py`, `models/inkling2/nvidia/ops/trtllm_bmm.py`, `lora/ops/triton_ops/lora_shrink_op.py` | None: no earlier patch edits these files; `patch` refuses any hunk that does not apply exactly | None. #70246 fixes short-conv prefill tiles that end in padding; #69452 and #69288 stop Triton from recompiling these kernels for new prompt sizes; #61087 caps the LoRA shrink split-K (adapter only). | Required by `patch_prefill_split.py`, which pins the #69452 output of `attention_sm90.py`. |
 | `patch_prefill_split.py` (stage `r28`) | `models/inkling2/nvidia/attention.py` (three insertions); writes `models/inkling2/nvidia/ops/attention_prefill_sm120.py`. Reads `ops/attention_sm90.py` and `ops/attention.py` without editing them. | `pr69452.diff` for `attention_sm90.py`; the two other inputs are the base files. It also pins both outputs. | `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1`, both default off; any other value fails the boot. | Optional performance patch (r28), on in `scripts/serve.sh`. |
 | `patch_dbo_keep_pcie.py` (stage `r29`) | `distributed/device_communicators/flashinfer_pcie_ipc_all_reduce.py` (warmup branch), `distributed/device_communicators/cuda_communicator.py` (all-reduce dispatch) | None: no earlier patch edits these files | `VLLM_INKLING_DBO_KEEP_PCIE=1`, default off; it only acts with `--enable-dbo`. | Optional performance patch (r29), on in `scripts/serve.sh` together with the dual-batch overlap flags. |
+| `patch_ordered_gemm.py` (stage `r30`) | `models/inkling2/nvidia/attention.py`, `models/inkling2/nvidia/dspark.py`, `v1/worker/gpu/model_runner.py`; writes `models/inkling2/nvidia/ops/ordered_gemm.py`. Hashes `ops/linear.py` and `ops/gemv.py` without editing them. | `patch_prefill_split.py` for `attention.py` (the r14 hash is also accepted); `patch_dspark.py`, `patch_draftshard.py` and `patch_ropetable.py` for `dspark.py`; `patch_draftshard.py` for `model_runner.py` | `VLLM_INKLING_ORDERED_GEMM=1` routes the projections; `=shadow` serves cuBLAS and counts differing bits; unset leaves every call on `linear`. | Optional performance patch (r30), on in `scripts/serve.sh`. |
 | `patch_dflash2_sm120.py` (stage `r15`) | `model_executor/models/qwen3_dflash.py`, `model_executor/models/qwen3_dflash2.py`, `_custom_ops.py`, `v1/worker/gpu/spec_decode/dflash/utils.py` | None (hashes the clean base files) | `VLLM_INKLING_DFLASH2_SM120=1`, `"attention_backend":"TRITON_ATTN"`, `--ir-op-priority` on native norms and RoPE, `--compilation-config {"custom_ops":["-silu_and_mul"]}` (all set by `scripts/serve.sh` for `DRAFTER=dflash2`). | Required for the DFlash2 drafter on the pinned SM120 base. |
 
 The guards expect each replacement anchor exactly once in the input. The DFlash2 block parses its four files and checks
@@ -90,8 +92,8 @@ core cannot serve as the reference on SM120, because its non-neox rotary has no 
 `"kv_cache_dtype":"auto"` (bf16) for the same reason: the scatter covers unquantized caches only, while the target keeps
 fp8.
 
-Every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`. The r15 image has none of the r26, r28 or r29 changes; the
-DSpark default is served from the separate r29 image.
+Every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`. The r15 image has none of the r26, r28, r29 or r30 changes; the
+DSpark default is served from the separate r30 image.
 
 ## Upstream fixes (r26)
 
@@ -141,6 +143,27 @@ Unset, the two files behave as the base after one environment read at import. Th
 
 **LoRA.** vLLM refuses dual-batch overlap together with `--enable-lora`, so `scripts/serve.sh` leaves it off with `ABLIT=1`.
 
+## Ordered BF16 GEMM, bit-identical to cuBLAS (r30)
+
+With the drafter, every decode step verifies 8 tokens per running request, so with 3 to 8 requests in a step the bf16 attention and drafter projections see 17 to 64 rows. `patch_ordered_gemm.py` adds a Triton tile for six of these projections at those row counts (TP2 shapes), faster than the cuBLAS kernels used there:
+
+| Site | Weight per card [N, K] | Rows routed |
+| --- | ---: | ---: |
+| target attention QKV and gates (`qkvr`) | 4304 × 2304 | 17–64 |
+| target attention padded Q side (`q_side`) | 3280 × 2304 | 17–64 |
+| target attention output (`attention_out`, only without an `out=` buffer) | 2304 × 1536 | 48–64 |
+| DSpark QKV | 2560 × 2304 | 17–64 |
+| DSpark output | 2304 × 1536 | 48–64 |
+| DSpark gate/up | 9216 × 2304 | 17–64 |
+
+The tile keeps one fp32 accumulator per output element through K and casts once to bf16. For these shapes its output matched cuBLAS bit for bit in every test below, so it is not a numerics trade: the served output is **bit-identical** to r29. Calls with any other shape, dtype, layout, alignment or GPU fall back to the day-0 `linear`. LoRA deltas, where loaded, are still added after the base projection.
+
+Evidence, all 2026-12-01 on the r30 image:
+
+- **One-card gate** ([`gpu_gate_gemm.py`](gpu_gate_gemm.py), [result](../bench/results/20261201T144553Z-inkling2-r30-gate)): every routed (site, rows) cell, 226 in all, 204 trials each including outlier rows, near-cancellation and bf16 rounding midpoints, eager and in a CUDA graph: 226 of 226 bitwise, and the tile faster than cuBLAS in every cell (by about 0.9 us at 17 rows of `qkvr`).
+- **Live shadow boot** (`VLLM_INKLING_ORDERED_GEMM=shadow`, [result](../bench/results/20261201T144620Z-inkling2-abreplay-r30-shadow)): under the agent replay, Spec-Bench and probes, every routed call computed both paths and counted differing bf16 elements on the GPU: 8,016 snapshot lines, 0 cells with a differing bit.
+- **Screen** (A O O A against r29, [result](../bench/results/20261201T150040Z-inkling2-abreplay-r30)): greedy output 8 of 8 and the 12-prompt logprob dumps identical on every boot.
+
 ## Decode products moved off cuBLAS
 
 The overlay routes the loop controllers' bf16 down projection to a Triton kernel on selected SM12x decode shapes and uses Inkling's own GEMV for short-conv dynamic taps. The code keeps the cuBLAS paths outside the selected shapes. See [`patch_decode.py`](patch_decode.py) and [`decode_sm120.py`](decode_sm120.py).
@@ -160,4 +183,4 @@ The historical r8/r10 comparison matched 11 lone-request outputs with greedy and
 
 ## Credits
 
-The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The r26 layer applies four vLLM pull requests, r29 builds on the dual-batch overlap schedule of [vllm#63483](https://github.com/vllm-project/vllm/pull/63483) and r28's split-KV design follows the idea of [vllm#70582](https://github.com/vllm-project/vllm/pull/70582) (split-KV prefill for a short chunk over a long cached prefix); all are credited in [`THIRD_PARTY.md`](../THIRD_PARTY.md). The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.
+The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The r26 layer applies four vLLM pull requests, r30's ordered GEMM is this project's own; r29 builds on the dual-batch overlap schedule of [vllm#63483](https://github.com/vllm-project/vllm/pull/63483) and r28's split-KV design follows the idea of [vllm#70582](https://github.com/vllm-project/vllm/pull/70582) (split-KV prefill for a short chunk over a long cached prefix); all are credited in [`THIRD_PARTY.md`](../THIRD_PARTY.md). The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.
