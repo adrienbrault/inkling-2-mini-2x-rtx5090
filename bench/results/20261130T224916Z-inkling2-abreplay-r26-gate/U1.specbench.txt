@@ -1,0 +1,4 @@
+{"c": 1, "drafts": 10377.0, "accepted": 20448.0, "mean_acceptance_length": 2.971}
+c1: Output token throughput (tok/s): 365.79 ;Median TTFT (ms): 33.48 ;Mean TPOT (ms): 2.57 ;
+{"c": 8, "drafts": 10243.0, "accepted": 20585.0, "mean_acceptance_length": 3.01}
+c8: Output token throughput (tok/s): 1353.35 ;Median TTFT (ms): 72.93 ;Mean TPOT (ms): 5.42 ;

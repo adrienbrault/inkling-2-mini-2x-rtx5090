@@ -1,0 +1,11 @@
+{"m2048_196ctas": {"ctas": 196, "kernel_us": 18030.479431152344, "useful_tflops": 92.18604759539497}, "m1764_168ctas": {"ctas": 168, "kernel_us": 9263.551712036133, "useful_tflops": 154.38192895429498}, "m2048_1kvhead_49ctas": {"ctas": 49, "kernel_us": 8854.303995768229, "useful_tflops": 46.93081002759793}}
+past=  8192 m=2048 today    1281.5 us   91.5 TF/s | best fast/bm128/bn64/S6     701.4 us (not-lossless, bitwise=False)
+past=  8192 m=  93 today     558.9 us    8.4 TF/s | best fast/bm128/bn64/S14      44.9 us (not-lossless, bitwise=False)
+past= 32768 m=2048 today    4609.9 us   92.7 TF/s | best fast/bm128/bn64/S6    2284.3 us (not-lossless, bitwise=False)
+past= 32768 m=  93 today    2191.3 us    8.5 TF/s | best fast/bm128/bn64/S14     138.9 us (not-lossless, bitwise=False)
+past= 65536 m=2048 today    9074.4 us   92.7 TF/s | best fast/bm128/bn64/S6    4420.9 us (not-lossless, bitwise=False)
+past= 65536 m=  93 today    4373.5 us    8.5 TF/s | best fast/bm128/bn64/S14     269.9 us (not-lossless, bitwise=False)
+past=131072 m=2048 today   18055.9 us   92.2 TF/s | best fast/bm128/bn64/S6    8691.6 us (not-lossless, bitwise=False)
+past=131072 m=  93 today    9068.7 us    8.3 TF/s | best fast/bm128/bn64/S14     565.9 us (not-lossless, bitwise=False)
+past=251904 m=2048 today   34665.0 us   91.9 TF/s | best fast/bm128/bn64/S6   16553.7 us (not-lossless, bitwise=False)
+past=251904 m=  93 today   17428.6 us    8.3 TF/s | best fast/bm128/bn64/S14    1075.8 us (not-lossless, bitwise=False)

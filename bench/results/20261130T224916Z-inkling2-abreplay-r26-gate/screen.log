@@ -1,0 +1,32 @@
+2026-11-30T22:49:16Z A1 boot: (defaults)
+A1: greedy identical to A1 11/11 (short 8/8, long 3/3)
+A1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+A1: seeded T=1 identical to A1 11/11
+2026-11-30T22:56:31Z A1 pi:6: {'per_stream_decode': 219.7, 'aggregate_decode': 525.6, 'mean_decoding': 2.34, 'ttft_p50_s': 0.14921808242797852, 'ttft_p90_s': 0.5656850337982178, 'prompt_p50': 76504, 'prompt_p90': 147422, 'cached_share': 0.966, 'stalls_ge_0_25s': 3, 'stall_s_total': 3.82, 'acceptance_length': 3.897, 'valid': True}
+2026-11-30T23:02:15Z A1 pi:10: {'per_stream_decode': 148.1, 'aggregate_decode': 732.8, 'mean_decoding': 4.85, 'ttft_p50_s': 0.24057960510253906, 'ttft_p90_s': 0.757495641708374, 'prompt_p50': 86270, 'prompt_p90': 169017, 'cached_share': 0.98, 'stalls_ge_0_25s': 4, 'stall_s_total': 7.22, 'acceptance_length': 4.12, 'valid': True}
+A1 specbench {"c": 1, "requests": 120, "per_stream_decode_median": 378.3, "aggregate": 415.0, "ttft_median_ms": 33.3, "wall_output_tok_s": 365.2}
+A1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 179.5, "aggregate": 1553.2, "ttft_median_ms": 68.8, "wall_output_tok_s": 1332.4}
+2026-11-30T23:04:13Z U1 boot: IMAGE=sha256:403c92694838b07c8e10b590dcd001ba56752869b5cca7600ada85871888f06f
+U1: greedy identical to A1 11/11 (short 8/8, long 3/3)
+U1 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+U1: seeded T=1 identical to A1 11/11
+2026-11-30T23:11:52Z U1 pi:6: {'per_stream_decode': 219.0, 'aggregate_decode': 553.6, 'mean_decoding': 2.48, 'ttft_p50_s': 0.15693974494934082, 'ttft_p90_s': 0.6424450874328613, 'prompt_p50': 83983, 'prompt_p90': 148324, 'cached_share': 0.968, 'stalls_ge_0_25s': 1, 'stall_s_total': 0.29, 'acceptance_length': 3.966, 'valid': True}
+2026-11-30T23:17:34Z U1 pi:10: {'per_stream_decode': 144.2, 'aggregate_decode': 717.0, 'mean_decoding': 4.94, 'ttft_p50_s': 0.26641392707824707, 'ttft_p90_s': 0.7071533203125, 'prompt_p50': 90529, 'prompt_p90': 169486, 'cached_share': 0.981, 'stalls_ge_0_25s': 3, 'stall_s_total': 5.8, 'acceptance_length': 4.048, 'valid': True}
+U1 specbench {"c": 1, "requests": 120, "per_stream_decode_median": 378.1, "aggregate": 415.0, "ttft_median_ms": 33.5, "wall_output_tok_s": 365.8}
+U1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 184.4, "aggregate": 1571.8, "ttft_median_ms": 72.9, "wall_output_tok_s": 1353.3}
+2026-11-30T23:19:31Z U2 boot: IMAGE=sha256:403c92694838b07c8e10b590dcd001ba56752869b5cca7600ada85871888f06f
+U2: greedy identical to A1 11/11 (short 8/8, long 3/3)
+U2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+U2: seeded T=1 identical to A1 11/11
+2026-11-30T23:26:25Z U2 pi:6: {'per_stream_decode': 206.1, 'aggregate_decode': 516.2, 'mean_decoding': 2.45, 'ttft_p50_s': 0.1604599952697754, 'ttft_p90_s': 0.7142529487609863, 'prompt_p50': 82884, 'prompt_p90': 148213, 'cached_share': 0.967, 'stalls_ge_0_25s': 2, 'stall_s_total': 4.0, 'acceptance_length': 3.858, 'valid': True}
+2026-11-30T23:32:10Z U2 pi:10: {'per_stream_decode': 144.7, 'aggregate_decode': 697.4, 'mean_decoding': 4.98, 'ttft_p50_s': 0.20135283470153809, 'ttft_p90_s': 0.6658284664154053, 'prompt_p50': 89299, 'prompt_p90': 170233, 'cached_share': 0.98, 'stalls_ge_0_25s': 1, 'stall_s_total': 0.62, 'acceptance_length': 3.839, 'valid': True}
+U2 specbench {"c": 1, "requests": 120, "per_stream_decode_median": 378.0, "aggregate": 414.9, "ttft_median_ms": 33.6, "wall_output_tok_s": 365.7}
+U2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 181.4, "aggregate": 1560.2, "ttft_median_ms": 77.9, "wall_output_tok_s": 1334.9}
+2026-11-30T23:34:07Z A2 boot: (defaults)
+A2: greedy identical to A1 11/11 (short 8/8, long 3/3)
+A2 smoke: {"tool_call": true, "image": true, "t08": [true, true, true, true], "all_ok": true}
+A2: seeded T=1 identical to A1 11/11
+2026-11-30T23:41:06Z A2 pi:6: {'per_stream_decode': 194.1, 'aggregate_decode': 500.1, 'mean_decoding': 2.56, 'ttft_p50_s': 0.1546468734741211, 'ttft_p90_s': 0.5540344715118408, 'prompt_p50': 83519, 'prompt_p90': 148755, 'cached_share': 0.966, 'stalls_ge_0_25s': 1, 'stall_s_total': 0.31, 'acceptance_length': 3.592, 'valid': True}
+2026-11-30T23:46:56Z A2 pi:10: {'per_stream_decode': 139.3, 'aggregate_decode': 692.9, 'mean_decoding': 4.9, 'ttft_p50_s': 0.226837158203125, 'ttft_p90_s': 0.6763515472412109, 'prompt_p50': 86661, 'prompt_p90': 169686, 'cached_share': 0.98, 'stalls_ge_0_25s': 1, 'stall_s_total': 5.09, 'acceptance_length': 3.835, 'valid': True}
+A2 specbench {"c": 1, "requests": 120, "per_stream_decode_median": 375.5, "aggregate": 412.9, "ttft_median_ms": 33.3, "wall_output_tok_s": 363.9}
+A2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 184.3, "aggregate": 1578.2, "ttft_median_ms": 69.5, "wall_output_tok_s": 1327.3}
