@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Serve Inkling-2-Mini on two RTX 5090s with vLLM: tensor parallel 2, the checkpoint's DSpark drafter, 1,048,576-token
 # context, fp8 KV cache, split-KV prefill attention (overlay r28) and dual-batch overlap of long prefill steps (overlay
-# r29), serving the one name inkling-2-mini. The abliterated name (ABLIT=1) and the DFlash2 drafter (DRAFTER=dflash2
+# r29) and an ordered BF16 GEMM tile bit-identical to cuBLAS (overlay r30), serving the one name inkling-2-mini. The abliterated name (ABLIT=1) and the DFlash2 drafter (DRAFTER=dflash2
 # with DRAFT_DIR) are opt-in.
 #
-#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay (r29)
+#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay (r30)
 #   MODEL_DIR=/path/to/Inkling-2-Mini bash scripts/serve.sh         # the first launch per image warms the Triton cache
 #   # optional abliterated name inkling-2-mini-ablit beside inkling-2-mini:
 #   scripts/fetch-adapter.sh /path/to/Inkling-2-Mini-ablit           # once
@@ -33,6 +33,8 @@
 # decode steps never split. VLLM_INKLING_DBO_KEEP_PCIE=1 (overlay r29) keeps the FlashInfer PCIe IPC all-reduce for
 # those unsplit steps, which vLLM otherwise switches off under DBO. Not bitwise, see README "Dual-batch overlap".
 # vLLM refuses DBO together with LoRA, so ABLIT=1 leaves DBO off.
+# With DSpark at TP2 it also sets VLLM_INKLING_ORDERED_GEMM=1 (overlay r30): the bf16 projections with 17 to 64 rows run
+# on a Triton tile whose output is bit-identical to cuBLAS (gated per shape; any other shape keeps cuBLAS).
 set -euo pipefail
 
 die() { printf 'serve.sh: %s\n' "$*" >&2; exit 1; }
@@ -70,7 +72,7 @@ DRAFTER=${DRAFTER:-dspark}
 if [[ $DRAFTER == dflash2 ]]; then
   IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r15}
 else
-  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r29}
+  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r30}
 fi
 WARM_CACHE=${WARM_CACHE:-1}
 DRAFT_DIR=${DRAFT_DIR:-}
@@ -128,11 +130,17 @@ dbo=0
 if [[ $DRAFTER == dspark && $tp2 == 1 && $ABLIT == 0 ]]; then dbo=1; fi
 DBO=${DBO:-$dbo}
 VLLM_INKLING_DBO_KEEP_PCIE=${VLLM_INKLING_DBO_KEEP_PCIE:-$DBO}
+# Ordered BF16 GEMM (overlay r30): on for the served DSpark TP2 configuration (its routes are the TP2 shapes; the
+# DFlash2 image has no r30 code). Bit-identical, so it is independent of ABLIT and DBO.
+ordered_gemm=0
+if [[ $DRAFTER == dspark && $tp2 == 1 ]]; then ordered_gemm=1; fi
+VLLM_INKLING_ORDERED_GEMM=${VLLM_INKLING_ORDERED_GEMM:-$ordered_gemm}
 for name in FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_USE_RUST_FRONTEND \
             VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_INKLING_CONVPAGE_PROBE \
             VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT DBO VLLM_INKLING_DBO_KEEP_PCIE WARM_CACHE; do
   [[ ${!name} =~ ^[01]$ ]] || die "$name must be 0 or 1"
 done
+[[ $VLLM_INKLING_ORDERED_GEMM =~ ^(0|1|shadow)$ ]] || die "VLLM_INKLING_ORDERED_GEMM must be 0, 1 or shadow"
 [[ $DRAFTER == dflash2 || $DRAFTER == dspark || $DRAFTER == none ]] ||
   die "DRAFTER must be dflash2, dspark or none"
 if (( tp == 1 )); then
@@ -148,6 +156,8 @@ fi
   die "the DFlash2 image (overlay r15) has no r28 prefill attention: leave VLLM_INKLING_PREFILL_SPLIT/SHORT at 0"
 [[ ($DBO == 0 && $VLLM_INKLING_DBO_KEEP_PCIE == 0) || $DRAFTER != dflash2 ]] ||
   die "the DFlash2 image (overlay r15) has no r29 code: leave DBO and VLLM_INKLING_DBO_KEEP_PCIE at 0"
+[[ $VLLM_INKLING_ORDERED_GEMM == 0 || $DRAFTER != dflash2 ]] ||
+  die "the DFlash2 image (overlay r15) has no r30 code: leave VLLM_INKLING_ORDERED_GEMM at 0"
 [[ $DBO == 0 || $tp2 == 1 ]] || die "DBO=1 requires two GPUs"
 [[ $DBO == 0 || $ABLIT == 0 ]] || die "DBO=1 cannot be combined with ABLIT=1: vLLM refuses dual-batch overlap with LoRA"
 
@@ -259,6 +269,8 @@ for name in VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_INKLING_CONV_PAGE VLLM_I
             VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT VLLM_INKLING_DBO_KEEP_PCIE; do
   if [[ ${!name} == 1 ]]; then docker_args+=(-e "$name=1"); fi
 done
+# shadow: serve cuBLAS, also run the ordered tile and log differing bits per site (INKLING_ORDERED_GEMM_SHADOW lines)
+if [[ $VLLM_INKLING_ORDERED_GEMM != 0 ]]; then docker_args+=(-e "VLLM_INKLING_ORDERED_GEMM=$VLLM_INKLING_ORDERED_GEMM"); fi
 if [[ $DRAFTER == dspark ]]; then
   server_args+=(--speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","kv_cache_dtype":"auto"}')
 elif [[ $DRAFTER == dflash2 ]]; then
@@ -298,7 +310,7 @@ for name in MODEL_DIR CACHE_DIR IMAGE PORT BIND GPUS MAX_MODEL_LEN MAX_NUM_SEQS 
             DRAFTER DRAFT_DIR KV_CACHE_DTYPE FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC \
             VLLM_DECODE_STEP_BUDGET VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND \
             VLLM_INKLING_CONVPAGE_PROBE VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT DBO VLLM_INKLING_DBO_KEEP_PCIE \
-            WARM_CACHE; do
+            VLLM_INKLING_ORDERED_GEMM WARM_CACHE; do
   printf '  %s=%s\n' "$name" "${!name}"
 done
 exec docker run "${docker_args[@]}" "$IMAGE" "${server_args[@]}"
