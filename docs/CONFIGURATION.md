@@ -1,6 +1,6 @@
 # Configuration choices
 
-The served image is `sm120-r15`. The headline measurements are from r13 on two RTX 5090s, and the older comparisons retain their original image revisions. See the [measurement boot](REPRODUCE.md#measurement-boot) and [r14 A/B](../bench/results/20261122T203506Z-inkling2-r14-ab/summary.json).
+The served image is `sm120-r28` (DSpark); the opt-in DFlash2 drafter runs on `sm120-r15`. The headline measurements are from the served configuration on 2026-12-01, and the older comparisons retain their original image revisions. See the [measurement boot](REPRODUCE.md#measurement-boot) and the [r26 and r28 screens](#split-kv-prefill-attention-and-upstream-fixes-r26-r28).
 
 ## Knobs
 
@@ -10,14 +10,17 @@ Set these variables before running [`scripts/serve.sh`](../scripts/serve.sh). It
 | --- | --- | --- | --- | --- | --- |
 | `MODEL_DIR` | Required | Mounts the official checkpoint read-only. | Disk for weights and the drafter. | Official Inkling-2-Mini checkpoint. | Needs an absolute path, readable config and tokenizer files, target weight shards and `mtp.safetensors`. |
 | `CACHE_DIR` | `$HOME/.cache/inkling2-vllm` | Mounts a writable cache and persists Triton kernels between boots. | Disk and container-written files. | Cache mount used by the historical recipe. | An inaccessible path stops launch. An empty cache recompiles the kernels. |
-| `IMAGE` | `inkling2-rtx5090:sm120-r15` | Selects the local serving image. | A new build may pull the base image and recompile kernels at startup. | Headline r13, RoPE A/B r13 and r14, r15 verified with DSpark on 2026-11-25. | Build with the same tag before serving. Other builds may lack the required SM120 paths. |
+| `IMAGE` | `inkling2-rtx5090:sm120-r28`, or `sm120-r15` with `DRAFTER=dflash2` | Selects the local serving image. | A new build may pull the base image and recompile kernels at startup. | r28 headline (2026-12-01), r15 with DFlash2 (2026-11-24). | Build with the same tag before serving (`scripts/build-image.sh` or `scripts/build-image.sh dflash2`). Other builds may lack the required SM120 paths. |
 | `PORT` | `8000` | Sets the published host port. The container listens on 8000. | Update client URLs when it changes. | Host ports `8000` and `8022` appear in the recipe and archived launch commands. | Docker fails to publish an occupied port. |
 | `BIND` | `127.0.0.1` | Sets the host IPv4 address. Use `0.0.0.0` for all interfaces. | Exposing the port gives reachable clients access to the API. | Untested as a launcher override. | Docker must be able to bind the address. The recipe provides no API key. |
 | `GPUS` | `0,1` | Selects devices by index and derives tensor parallelism from their count. | TP2 communicates over PCIe and leaves more room for KV. | TP2 on two RTX 5090s. TP1 at 32K without DSpark on an earlier image. | Unknown device IDs fail in Docker. TP1 requires `DRAFTER=none` and disables TP-only switches. |
 | `MAX_MODEL_LEN` | `1048576` | Caps the total prompt plus output tokens per request. | A request near 1M slows other traffic while prefilling and decoding. | r10 compared 1M and 262,144. The r14 A/B used 1M. [Window results](../README.md#1m-window) | Startup rejects a window that cannot fit. Prompts beyond the window get HTTP 400. |
 | `MAX_NUM_SEQS` | `16` | Caps concurrently scheduled sequences. Admission also needs enough free KV. | Larger limits can change activation and CUDA graph reserves. | 16 on r13 and in the r14 A/B setup. Earlier runs also used the engine default. | If VRAM is insufficient, try a shorter window and a smaller sequence cap. |
-| `GPU_MEMORY_UTILIZATION` | `0.92` | Sets the vLLM device memory fraction. | A higher fraction reduces the headroom available to other work. | 0.92 in the [r13 memory capture](../bench/results/20261122T200911Z-inkling2-kv-capacity-r13/boot-memory.txt). | The launcher accepts values above 0 and up to 1. Startup and workload memory depend on the configuration. |
-| `ABLIT_DIR` | `MODEL_DIR-ablit` when that directory exists | Mounts the abliteration LoRA read-only and adds the request name `inkling-2-mini-ablit`. Empty turns it off. | With overlay r13 (`VLLM_INKLING_LORA_SKIP`, `VLLM_INKLING_LORA_HEAD`, set automatically), requests to `inkling-2-mini` run as without LoRA: same output, speed within noise. The adapter uses a second set of CUDA graphs. | The pinned OpenUncensored rank-2 adapter on `attn.wo_ud` (`scripts/fetch-adapter.sh`). | `--specialize-active-lora` must stay off: its capture drops the adapter in batches that mix both names. |
+| `GPU_MEMORY_UTILIZATION` | `0.92` | Sets the vLLM device memory fraction. | A higher fraction reduces the headroom available to other work. | 0.92 in the [2026-12-01 memory capture](../bench/results/20261201T091803Z-inkling2-boot-r28/boot-memory.txt). | The launcher accepts values above 0 and up to 1. Startup and workload memory depend on the configuration. |
+| `ABLIT` / `ABLIT_DIR` | `0` / `MODEL_DIR-ablit` | `ABLIT=1` mounts the abliteration LoRA from `ABLIT_DIR` read-only and adds the request name `inkling-2-mini-ablit`. Off by default since 2026-12-01. | With the r13 LoRA fast path (`VLLM_INKLING_LORA_SKIP`, `VLLM_INKLING_LORA_HEAD`, set automatically), requests to `inkling-2-mini` ran as without LoRA in the 2026-11-22 A/B: same output, speed within noise. The adapter uses a second set of CUDA graphs and a little KV. | The pinned OpenUncensored rank-2 adapter on `attn.wo_ud` (`scripts/fetch-adapter.sh`), on r13 and r14; the 2026-11-30 and 2026-12-01 screens also had it loaded. | `--specialize-active-lora` must stay off: its capture drops the adapter in batches that mix both names. |
+| `VLLM_INKLING_PREFILL_SPLIT` | `1` with DSpark at TP2 | Overlay r28: split-KV prefill attention for full-attention chunks over at least 8,192 cached keys. | Not bit-identical (fp32 merge order); 129 Triton variants to compile, done once by the warm-up. | `0` and `1` in the [r28 screen](#split-kv-prefill-attention-and-upstream-fixes-r26-r28) and [GPU test](../bench/results/20261201T034300Z-inkling2-r28-gpu-test). | Refused with `DRAFTER=dflash2` (its image has no r28 code). Values other than `0` or `1` fail the boot. |
+| `VLLM_INKLING_PREFILL_SHORT` | `1` with DSpark at TP2 | Overlay r28: 64-row tiles of the day-0 kernel for short single-request chunks whose grid fits one wave. | None measured; bitwise. | `0` and `1` in the GPU test. | As above. |
+| `WARM_CACHE` | `1` | Runs `docker/warm_cache.py` on the first GPU before the first boot of an image and window, and records a marker in `CACHE_DIR/warm-cache/`. | About 15 s on a cold cache (an estimate from the promotion warm-up, which is not archived), then nothing. | The 2026-12-01 served boots ran after the warm-up. | With `0`, the variants compile on first use, as request stalls of seconds. |
 | `DRAFTER` | `dspark` | Selects the drafter: `dspark` (the checkpoint's own head, the served default), `dflash2` (the block-diffusion drafter in `DRAFT_DIR`) or `none`. | Drafter weights and KV take memory. DFlash2 is 37 % faster at one stream on short prompts but loses 11-16 % per stream on the agent replay. | DSpark on the r13 headline runs, the r14 A/B and the 2026-11-25 r15 verification; DFlash2 in the [2026-11-24 screen](../bench/results/20261124T152845Z-inkling2-ab-dflash2); `none` in earlier TP1 and TP2 boots. |
 | `DRAFT_DIR` | Unset | Mounts the DFlash2 drafter read-only at `/draft`; required with `DRAFTER=dflash2`. | 945 MB of disk, about 0.5 GB of memory per card. | [`incoai/Inkling-2-Mini-DFlash2`](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2), fetched by [`scripts/fetch-drafter.sh`](../scripts/fetch-drafter.sh). | Needs an absolute path with `config.json` and at least one `*.safetensors`. The fetch script writes `eagle_aux_hidden_state_layer_ids`, which must stay equal to the drafter's `dflash_config.target_layer_ids`. |
 | `KV_CACHE_DTYPE` | `fp8` | Target KV accepts `fp8` or `auto`. `auto` lets the engine select the dtype and disables conv pages by default. | bf16 held a smaller pool and produced different greedy text in the r5 comparison. | fp8 on r13 and r14 A/B. bf16 on r5. Confirm the resolved dtype in the log for `auto`. | Compact conv pages require fp8 target KV. |
@@ -40,20 +43,60 @@ Start from the repository root with `MODEL_DIR` exported as in [Quick start](../
 
 | Profile | Block size and switches | Evidence |
 | --- | --- | --- |
-| Default TP2 with DSpark | Block size 64 with compact conv pages. | r13 headline and r14 A/B settings when both names are loaded. |
-| TP2 without DSpark | vLLM selects the block size. The default conv pages, draft sharding and drafter RoPE switches are off. | Earlier TP2 images. This r14 profile is untested on GPUs. |
+| Default TP2 with DSpark | Block size 64 with compact conv pages, split-KV and short prefill attention. | 2026-12-01 headline. |
+| TP2 without DSpark | vLLM selects the block size. The default conv pages, draft sharding, drafter RoPE and prefill attention switches are off. | Earlier TP2 images. This r28 profile is untested on GPUs. |
 | One card, 32K, without DSpark | vLLM selects the block size. Compact conv pages, draft sharding, drafter RoPE, batch-sharded sampling and FlashInfer PCIe IPC are off. | [Historical TP1](../bench/results/20261121T014555Z-inkling2-specbench-tp1-nospec-32k/server.txt) used a 32,768-token window, the default target KV dtype and the base name only. r14 TP1 is untested on GPUs. |
 
 ```bash
 scripts/serve.sh
 
-DRAFTER=none ABLIT_DIR= scripts/serve.sh
+DRAFTER=none scripts/serve.sh
 
-GPUS=0 DRAFTER=none ABLIT_DIR= MAX_MODEL_LEN=32768 KV_CACHE_DTYPE=auto VLLM_USE_RUST_FRONTEND=0 \
+GPUS=0 DRAFTER=none MAX_MODEL_LEN=32768 KV_CACHE_DTYPE=auto VLLM_USE_RUST_FRONTEND=0 \
   VLLM_DECODE_STEP_BUDGET=0 FAIR_PREFILL=0 scripts/serve.sh
 ```
 
 For TP2 with the engine's target KV dtype, use `KV_CACHE_DTYPE=auto scripts/serve.sh` and verify the dtype at startup. The bf16 comparison below used r5. This r14 profile is untested on GPUs. All profiles keep custom all-reduce and FlashInfer warmup autotune disabled for SM120.
+
+## Split-KV prefill attention and upstream fixes (r26, r28)
+
+What the two layers change is in [`docker/README.md`](../docker/README.md#upstream-fixes-r26). Both screens ran four boots in the then-served configuration with the abliteration adapter loaded as a second name; every measured request used `inkling-2-mini`.
+
+**r26 gate, 2026-11-30** (A = r14, U = r26, order A U U A, [gate](../bench/results/20261130T224916Z-inkling2-abreplay-r26-gate)):
+
+| boot | 6 sessions per stream / aggregate | 10 sessions per stream / aggregate | Spec-Bench 1 stream median / 8 streams aggregate |
+| --- | ---: | ---: | ---: |
+| A1 | 219.7 / 525.6 tok/s | 148.1 / 732.8 tok/s | 378.3 / 1,553 tok/s |
+| U1 | 219.0 / 553.6 tok/s | 144.2 / 717.0 tok/s | 378.1 / 1,572 tok/s |
+| U2 | 206.1 / 516.2 tok/s | 144.7 / 697.4 tok/s | 378.0 / 1,560 tok/s |
+| A2 | 194.1 / 500.1 tok/s | 139.3 / 692.9 tok/s | 375.5 / 1,578 tok/s |
+
+Greedy and seeded outputs on 11 prompts (3 long) matched A1 on every boot. Speed is the same within the spread between the two A boots. The upstream short-conv test failed its two padded cases on r14 and passed on r26 ([test](../bench/results/20261130T224907Z-inkling2-r26-test)).
+
+**r28 screen, 2026-12-01** (A = r26, R = r28 with `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1`, order A R R A, before the Triton warm-up existed, [screen](../bench/results/20261201T024215Z-inkling2-abreplay-r28)):
+
+| | r26 A1 / A2 | r28 R1 / R2 | change of the means |
+| --- | ---: | ---: | ---: |
+| agent turn TTFT, 2.2K new over 32K cached | 0.193 / 0.193 s | 0.160 / 0.159 s | −17 % |
+| over 100K cached | 0.306 / 0.305 s | 0.200 / 0.201 s | −34 % |
+| over 200K cached | 0.474 / 0.473 s | 0.257 / 0.259 s | −45 % |
+| cold 32K / 128K TTFT | 2.02 / 11.07 s (both boots) | 1.88 / 8.92 s (both boots) | −7 % / −19 % |
+| 6 sessions: first token p50 / p90 | 0.160, 0.148 / 0.708, 0.601 s | 0.110, 0.113 / 0.421, 0.436 s | −28 % / −34 % |
+| 6 sessions: per-stream decode | 207.3, 217.1 tok/s | 235.3, 272.3 tok/s | +20 % |
+| 10 sessions: first token p50 / p90 | 0.244, 0.222 / 0.680, 0.813 s | 0.174, 0.159 / 0.566, 0.492 s | −28 % / −29 % |
+| 10 sessions: per-stream decode / aggregate | 146.2, 144.2 / 701.9, 691.9 tok/s | 154.5, 156.0 / 800.6, 858.6 tok/s | +7 % / +19 % |
+
+Turn TTFT repetitions agreed within 1–4 %. Drafter acceptance did not change (3.81–4.04 against 3.85–3.98); the decode gain comes from shorter prefill pieces inside the steps that mix prefill and decode. The R boots logged 3 and 5 replay stalls of at least 0.25 s at 10 sessions against none on A, consistent with first-use compiles of the split kernels' variants; the launcher now compiles them before the first boot.
+
+**Fidelity** (12 prompts of code at 4K to 150K tokens plus a question, greedy, 64 tokens, top-20 logprobs, [fidelity floor](../bench/results/20261201T034351Z-inkling2-fidelity-floor)):
+
+| comparison | greedy match prefix (mean, of 64) | full match | KL mean | KL p99 | KL max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| r26 alone vs r26 beside 6 other requests | 25.8 | 0 / 12 | 0.0086 | 0.061 | 0.395 |
+| r28 alone vs r28 beside 6 other requests | 34.8 | 0 / 12 | 0.0087 | 0.081 | 0.097 |
+| r26 alone vs r28 alone | 31.1 | 3 / 12 | 0.0088 | 0.091 | 0.146 |
+
+Two boots of the same image gave identical dumps in the screen, so the r26-to-r28 difference is a fixed rounding change; it is the size of the drift a prompt already shows when other requests share its steps. The 4K prompts, below the 8,192-key threshold, were identical.
 
 ## Reasoning effort
 

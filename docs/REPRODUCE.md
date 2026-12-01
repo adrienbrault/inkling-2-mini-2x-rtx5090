@@ -8,20 +8,9 @@ export URL="${URL:-http://127.0.0.1:${PORT:-8000}}"
 
 ## Measurement boot
 
-The headline measurements were taken on 2026-11-22 on image `inkling2-rtx5090:sm120-r13`. The recorded launch source is commit [`2aa8760`](https://github.com/adrienbrault/inkling-2-mini-2x-rtx5090/tree/2aa8760df59080609d60d2dc9880c7ad1ac4d858). Inspect the historical entry points with `git show 2aa8760:scripts/serve.sh`, `git show 2aa8760:scripts/build-image.sh`, and `git show 2aa8760:docker/Dockerfile`.
+The headline measurements were taken on 2026-12-01 on image `inkling2-rtx5090:sm120-r28` (image id `sha256:191c4d4c...`, built from the Dockerfile's `r28` stage) with `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1`, after the Triton warm-up. The configuration was two RTX 5090s at stock power limits, TP2, a 1,048,576-token window, `inkling-2-mini` only (no adapter), fp8 target KV, bf16 DSpark KV, fair prefill and the Rust frontend: the defaults of `scripts/serve.sh`. Spec-Bench, code at depth, cold prefill, the agent replay, GSM8K and the smoke checks share one boot ([server arguments](../bench/results/20261201T091803Z-inkling2-boot-r28/server.txt)); tool-eval ran on a second boot of the same defaults. The measurement host's launcher passed the same arguments plus `--data-parallel-size 1` and the two LoRA fast-path variables, which have no effect without an adapter. The measurement host's checkpoint copy is the quick-start revision `ed40e7da` ([credits](../THIRD_PARTY.md)).
 
-The headline configuration used two RTX 5090s at stock power limits, TP2, a 1,048,576-token window, both served names, fp8 target KV, bf16 DSpark KV, fair prefill, and the Rust frontend. The performance and quality captures share a boot. The KV capture records r13 at 1M with both names. The newcomer capture records r13, and its window and adapter state are **TO CONFIRM**. The r13 launcher defaults to Rust, and the separate KV and newcomer captures' frontends are **TO CONFIRM**. The checkpoint revision and host driver from the headline boot are **TO CONFIRM**. Tool-eval records client Python 3.12.3.
-
-Quick start builds r15. Its overlay adds the DFlash2 drafter's SM120 kernels (`docker/patch_dflash2_sm120.py`, default
-off) on top of r14's in-kernel DSpark RoPE; the served default is still the checkpoint's own DSpark head, and a
-2026-11-25 boot of r15 + DSpark served both names, passed the feature smoke and measured 227.1 tok/s per stream / 542
-aggregate at six agent sessions with acceptance 4.05 and a 1,264,522-token pool at 1M; that boot's logs stayed on
-the host, so nothing in `bench/results/` is dated 2026-11-25. The DFlash2 arm is opt-in (`DRAFTER=dflash2` with `DRAFT_DIR`); its 2026-11-24 measurements are the
-`*-r15` result directories and the [DFlash2 screen](../bench/results/20261124T152845Z-inkling2-ab-dflash2/summary.json),
-which matched the DSpark arm's greedy output on 8 lone-request prompts in all four boots. The r15 headline cells were
-measured on the DFlash2 arm; the default tables in the README stay the r13 DSpark rows. Live KV residency, the newcomer
-probe and the structured two-name check were not repeated on r15. Record the image digest, checkpoint revision, window,
-drafter, adapter and frontend, along with the host setup and dependency versions, for any new run.
+The agent-turn TTFT rows and the fidelity comparison come from the same-day screens, which ran with the adapter loaded ([screen](../bench/results/20261201T024215Z-inkling2-abreplay-r28), [fidelity floor](../bench/results/20261201T034351Z-inkling2-fidelity-floor)). Live KV capacity and the newcomer probe were last measured on r13 (2026-11-22, below). The DFlash2 arm's measurements are from 2026-11-24 on r15. Record the image digest, checkpoint revision, window, drafter, adapter and frontend, along with the host setup and dependency versions, for any new run.
 
 ## Performance
 
@@ -33,20 +22,33 @@ python3 bench/headline_inkling.py code runs/code --url "$URL"
 python3 bench/headline_inkling.py prefill runs/prefill --url "$URL"
 python3 bench/inkling_replay.py runs/pi-6 --url "$URL" --preset pi --slots 6 --duration 300 --warmup 150
 python3 bench/inkling_replay.py runs/pi-10 --url "$URL" --preset pi --slots 10 --duration 300 --warmup 150
+URL="$URL" python3 bench/prefill_turn_probe.py runs/turn
 ```
 
-| Workload | Outputs and checks | r13 reference |
+| Workload | Outputs and checks | 2026-12-01 reference |
 | --- | --- | --- |
-| Spec-Bench | Read `specbench-summary.jsonl` and the counter snapshots. Each of the four frozen subsets needs 120 successful responses of exactly 256 output tokens. | At 1 / 4 / 8 / 16 streams, mean 416 / 254 / 196 / 150 tok/s per stream and aggregate 416 / 1,017 / 1,569 / 2,399 tok/s. [Raw results](../bench/results/20261122T192436Z-inkling2-specbench-served-r13) |
-| Code at depth | Read `code-summary.json`. Each stream needs a cache hit for the warmed context and 400 output tokens. Use the shared decode window when present, and label the sum of rates when used as a fallback. | At 1K cached depth and a 2K append, 519 tok/s on one stream and 2,897 tok/s shared-window aggregate at 16 streams. [Raw results](../bench/results/20261122T192732Z-inkling2-code-r13) |
-| Cold prefill | Read `prefill-summary.json`. Salted prompts need zero cached tokens and one output token. Divide actual input tokens by end-to-end TTFT. | 19,012 / 14,830 / 8,724 tok/s at 2K / 61K / 246K. TTFT at 246K was 28.2 s. [First pass](../bench/results/20261122T192938Z-inkling2-prefill-r13-a), [second pass](../bench/results/20261122T193045Z-inkling2-prefill-r13-b) |
-| Agent replay | Read `summary.json` and `requests.jsonl`. Score the last 150 s after 150 s of warmup. Require `valid: true`, zero request errors and no forced-length misses. | 6 / 10 sessions: 524 / 685 tok/s aggregate, median first token 0.16 / 0.22 s. [Raw results](../bench/results/20261122T192343Z-inkling2-pi-r13) |
+| Spec-Bench | Read `specbench-summary.jsonl` and the counter snapshots. Each of the four frozen subsets needs 120 successful responses of exactly 256 output tokens. | At 1 / 4 / 8 / 16 streams, mean 415 / 256 / 197 / 152 tok/s per stream and aggregate 415 / 1,022 / 1,580 / 2,428 tok/s. [Raw results](../bench/results/20261201T091901Z-inkling2-specbench-served-r28) |
+| Code at depth | Read `code-summary.json`. Each stream needs a cache hit for the warmed context and 400 output tokens. Use the shared decode window when present, and label the sum of rates when used as a fallback. | At 1K cached depth and a 2K append, 543 tok/s on one stream and 2,783 tok/s shared-window aggregate at 16 streams. [Raw results](../bench/results/20261201T091803Z-inkling2-code-r28) |
+| Cold prefill | Read `prefill-summary.json`. Salted prompts need zero cached tokens and one output token. Divide actual input tokens by end-to-end TTFT. | 18,976 / 16,773 / 12,082 tok/s at 2K / 61K / 246K. TTFT at 246K was 20.3 s. [First pass](../bench/results/20261201T091803Z-inkling2-prefill-r28-a), [second pass](../bench/results/20261201T091803Z-inkling2-prefill-r28-b) |
+| Agent replay | Read `summary.json` and `requests.jsonl`. Score the last 150 s after 150 s of warmup. Require `valid: true`, zero request errors and no forced-length misses. | 6 / 10 sessions: 513 / 833 tok/s aggregate, median first token 0.11 / 0.16 s. [Raw results](../bench/results/20261201T091803Z-inkling2-pi-r28) |
+| Agent turn | Read `ttft.json`. Each turn needs its context as a cache hit (`cached_tokens` close to the depth) and one output token; compare medians of three. | 0.160 / 0.200 / 0.257 s over 32K / 100K / 200K cached (screen boot R1, adapter loaded). [Raw results](../bench/results/20261201T024215Z-inkling2-abreplay-r28) |
 
 The drafter-off line in the decode chart comes from a historical r3/NCCL boot. [Drafter comparison](CONFIGURATION.md#drafter-on-or-off)
 
+## Fidelity
+
+Two dumps of the same 12 prompts can be compared across images or between a prompt alone and under load:
+
+```bash
+URL="$URL" python3 bench/fidelity_batch.py runs/fidelity      # alone.json, then loaded.json beside 6 background requests
+python3 bench/fidelity_compare.py runs/fidelity/alone.json runs/fidelity/loaded.json
+```
+
+The last line printed is the summary (greedy match prefix, KL mean, p99 and max). On 2026-12-01 the alone-versus-loaded KL mean was 0.0086 on r26 and 0.0087 on r28, and r26 alone against r28 alone was 0.0088. [Raw results](../bench/results/20261201T034351Z-inkling2-fidelity-floor)
+
 ## KV capacity and newcomer
 
-The KV probe used r13, a 1M window and both names. Use the following parameters to match the workload. Read the timestamped `summary.json` and both cohort files. The 8-request cohort reached simultaneous decode, 66% peak KV usage and zero preemptions. Its capacity estimate was about 1.42M live tokens. Eleven of the twelve requests in the other cohort decoded together, so it yielded no full-cohort capacity estimate. [Raw KV results](../bench/results/20261122T200911Z-inkling2-kv-capacity-r13)
+These were not re-measured on r28. The KV probe used r13, a 1M window and both names. Use the following parameters to match the workload. Read the timestamped `summary.json` and both cohort files. The 8-request cohort reached simultaneous decode, 66% peak KV usage and zero preemptions. Its capacity estimate was about 1.42M live tokens. Eleven of the twelve requests in the other cohort decoded together, so it yielded no full-cohort capacity estimate. [Raw KV results](../bench/results/20261122T200911Z-inkling2-kv-capacity-r13)
 
 ```bash
 python3 bench/kv_capacity.py bench/inputs/code-corpus.txt runs/kv --url "$URL" \
@@ -78,7 +80,7 @@ The log needs the `INKLING_KV_PROBE_CONFIG` entry and the queued and scheduled e
 
 ## Quality
 
-Use a client venv with PyPI access. The r13 package versions below come from the reports. The complete venv lock is **TO CONFIRM**.
+Use a client venv with PyPI access. The package versions below come from the reports. The complete venv lock is **TO CONFIRM**.
 
 ```bash
 python3 -m venv .venv-eval
@@ -90,16 +92,16 @@ python -m pip install 'tool-eval-bench==3.0.0' 'lm-eval[api]==0.4.12'
 
 ```bash
 bash bench/tooleval.sh runs/tooleval
-MODEL=inkling-2-mini-ablit bash bench/tooleval.sh runs/tooleval-ablit
+MODEL=inkling-2-mini-ablit bash bench/tooleval.sh runs/tooleval-ablit   # only with ABLIT=1
 ```
 
-The wrapper sends 69 scenarios (TC-01 to TC-69) in four trials at temperature 1.0 and parallelism 8. Use tool-eval-bench 3.0.0 or later: it sends each tool-calling turn's reasoning back as `reasoning_content`, while 2.1.0 dropped it from the history. Require a completed report with zero request errors. Read `trial_statistics.final_score_mean` in each `tooleval.json`. The r14 means with 3.0.0 were 87.5 (trial standard deviation 2.9) for the base name and 82.2 (2.9) for the adapter ([r14 tool-eval](../bench/results/20261123T203803Z-inkling2-tooleval-think-r14)). On the same boot, 2.1.0 gave 82.0 and 78.5, and 2.1.0 with the reasoning echo added (`bench/tooleval_echo.py`, run with the 2.1.0 environment's Python and the same arguments) gave 81.5 and 77.2. The r13 means with 2.1.0 were 83.2 (1.9) and 78.2 (2.2). The earlier Rust frontend comparison is historical r10. [r13 quality](../bench/results/20261122T192343Z-inkling2-quality-r13), [r10 quality](../bench/results/20261122T143310Z-inkling2-quality-rustfe)
+The wrapper sends 69 scenarios (TC-01 to TC-69) in four trials at temperature 1.0 and parallelism 8. Use tool-eval-bench 3.0.0 or later: it sends each tool-calling turn's reasoning back as `reasoning_content`, while 2.1.0 dropped it from the history. Require a completed report with zero request errors. Read `trial_statistics.final_score_mean` in each `tooleval.json`. The served 2026-12-01 configuration scored 89.5 (trial standard deviation 2.4) ([tool-eval](../bench/results/20261201T095102Z-inkling2-tooleval30-r28)). The r14 means with 3.0.0 were 87.5 (trial standard deviation 2.9) for the base name and 82.2 (2.9) for the adapter ([r14 tool-eval](../bench/results/20261123T203803Z-inkling2-tooleval-think-r14)). On the same boot, 2.1.0 gave 82.0 and 78.5, and 2.1.0 with the reasoning echo added (`bench/tooleval_echo.py`, run with the 2.1.0 environment's Python and the same arguments) gave 81.5 and 77.2. The r13 means with 2.1.0 were 83.2 (1.9) and 78.2 (2.2). The earlier Rust frontend comparison is historical r10. [r13 quality](../bench/results/20261122T192343Z-inkling2-quality-r13), [r10 quality](../bench/results/20261122T143310Z-inkling2-quality-rustfe)
 
 ### GSM8K
 
 ```bash
 bash bench/gsm8k.sh runs/gsm8k
-MODEL=inkling-2-mini-ablit bash bench/gsm8k.sh runs/gsm8k-ablit
+MODEL=inkling-2-mini-ablit bash bench/gsm8k.sh runs/gsm8k-ablit   # only with ABLIT=1
 ```
 
-The wrapper inherits the harness task and pins [`openai/gsm8k` at `740312add88f781978c0658806c59bc2815b9866`](https://huggingface.co/datasets/openai/gsm8k/tree/740312add88f781978c0658806c59bc2815b9866). The archived task configuration names `openai/gsm8k` and `main`. Its resolved revision was not recorded by lm-eval. Compare the first 200 test examples with five shots, the same extractors and the 4,096-token budget with `reasoning_effort` set to `none`. Read flexible extraction and strict match from `gsm8k-results.json`. The r13 base name yielded 94.5% and 66.0%, and the adapter yielded 96.5% and 73.5%. [r13 quality](../bench/results/20261122T192343Z-inkling2-quality-r13)
+The wrapper inherits the harness task and pins [`openai/gsm8k` at `740312add88f781978c0658806c59bc2815b9866`](https://huggingface.co/datasets/openai/gsm8k/tree/740312add88f781978c0658806c59bc2815b9866). The archived task configuration names `openai/gsm8k` and `main`. Its resolved revision was not recorded by lm-eval. Compare the first 200 test examples with five shots, the same extractors and the 4,096-token budget with `reasoning_effort` set to `none`. Read flexible extraction and strict match from `gsm8k-results.json`. The served 2026-12-01 configuration yielded 94.5% and 66.0% ([quality](../bench/results/20261201T091803Z-inkling2-quality-r28)). The r13 base name also yielded 94.5% and 66.0%, and the adapter yielded 96.5% and 73.5%. [r13 quality](../bench/results/20261122T192343Z-inkling2-quality-r13)
