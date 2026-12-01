@@ -1,0 +1,5 @@
+T0-c1 requests=8 drafts=213 accepted_tokens=524
+T0-c8 requests=8 drafts=695 accepted_tokens=1172
+T1-c1 requests=8 drafts=220 accepted_tokens=535
+T1-c8 requests=8 drafts=722 accepted_tokens=1134
+

@@ -1,0 +1,7 @@
+T0-c1 requests=8 drafts=213 accepted_tokens=524
+T0-c8 requests=8 drafts=688 accepted_tokens=1174
+T1-c1 requests=8 drafts=220 accepted_tokens=535
+T1-c8 requests=8 drafts=682 accepted_tokens=1177
+r20 server log fast=668 fallback=68 share=0.908
+r20 counters added during capture through the latest log line fast=668 fallback=67 mixed=106 mixed_fast=104 skip_drafts=42 resume_drafts=2 graph_fast=562 greedy_fast=330 sampled_fast=338
+

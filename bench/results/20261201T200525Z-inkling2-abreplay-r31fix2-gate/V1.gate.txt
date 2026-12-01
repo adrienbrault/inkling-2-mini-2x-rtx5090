@@ -1,0 +1,98 @@
+W1201 20:07:53.918000 443 torch/distributed/run.py:982]
+W1201 20:07:53.918000 443 torch/distributed/run.py:982] *****************************************
+W1201 20:07:53.918000 443 torch/distributed/run.py:982] Setting OMP_NUM_THREADS environment variable for each process to be 1 in default, to avoid your system being overloaded, please further tune the variable for optimal performance in your application as needed.
+W1201 20:07:53.918000 443 torch/distributed/run.py:982] *****************************************
+SymmMemCommunicator: Device capability 12.0 not supported, communicator is not available.
+SymmMemCommunicator: Device capability 12.0 not supported, communicator is not available.
+FlashInfer All Reduce is disabled because it is not supported for world_size=2.
+FlashInfer All Reduce is disabled because it is not supported for world_size=2.
+PASS parity c1 greedy trials=20
+PASS parity c1 sampled trials=20
+PASS parity c1 mixed trials=20
+PASS parity c1 scaled trials=20
+PASS parity c1 padded trials=20
+PASS parity c8 greedy trials=20
+PASS parity c8 sampled trials=20
+PASS parity c8 mixed trials=20
+PASS parity c8 scaled trials=20
+PASS parity c8 padded trials=20
+PASS parity c16 greedy trials=20
+PASS parity c16 sampled trials=20
+PASS parity c16 mixed trials=20
+PASS parity c16 scaled trials=20
+PASS parity c16 padded trials=20
+PASS parity c8 near-cutoff trials=20
+PASS parity c8 near-recovery trials=20
+PASS parity c8 nan trials=20
+PASS parity c8 all-inf trials=20
+PASS parity c8 greedy-nan trials=20
+PASS parity c8 greedy-all-inf trials=20
+PASS parity c8 greedy-padded trials=20
+PASS parity served tail greedy bonus
+PASS parity served tail sampled bonus
+PASS parity served tail sampled residual
+PASS graph replay, skipped/resumed slot and owner change, slot reuse
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: UserWarning: barrier(): using the device under current context. You can specify `device_id` in `init_process_group` to mute this warning.
+  return func(*args, **kwargs)
+[rank0]:[W1201 20:08:04.931992240 ProcessGroupNCCL.cpp:5310] Guessing device ID based on global rank. This can cause a hang if rank to GPU mapping is heterogeneous. You can specify device_id in init_process_group()
+c1 greedy rank=1 dense trials=20 exchange_ms_p50=0.1650 sent_bytes_p50=3216384 sample_ms_p50=0.7279
+c1 greedy rank=1 packet trials=20 exchange_ms_p50=0.0499 sent_bytes_p50=175104 sample_ms_p50=1.3350
+c1 greedy rank=0 dense trials=20 exchange_ms_p50=0.1711 sent_bytes_p50=0 sample_ms_p50=0.7940c1 greedy rank=1 target trials=20 exchange_ms_p50=0.1650
+
+c1 greedy rank=1 prefix trials=20 exchange_ms_p50=0.0499
+c1 greedy rank=0 packet trials=20 exchange_ms_p50=0.0548 sent_bytes_p50=66560 sample_ms_p50=1.3201
+c1 greedy rank=0 target trials=20 exchange_ms_p50=0.1711
+c1 greedy rank=0 prefix trials=20 exchange_ms_p50=0.0548
+c1 sampled rank=1 dense trials=20 exchange_ms_p50=0.3279 sent_bytes_p50=4623552 sample_ms_p50=0.9598
+c1 sampled rank=1 packet trials=20 exchange_ms_p50=0.0990 sent_bytes_p50=259336 sample_ms_p50=1.4632
+c1 sampled rank=1 target trials=20 exchange_ms_p50=0.2319
+c1 sampled rank=1 draft trials=20 exchange_ms_p50=0.0958
+c1 sampled rank=1 prefix trials=20 exchange_ms_p50=0.0525
+c1 sampled rank=1 winner trials=20 exchange_ms_p50=0.0449
+c1 sampled rank=0 dense trials=20 exchange_ms_p50=0.2469 sent_bytes_p50=0 sample_ms_p50=1.0175
+c1 sampled rank=0 packet trials=20 exchange_ms_p50=0.1033 sent_bytes_p50=97928 sample_ms_p50=1.4399
+c1 sampled rank=0 target trials=20 exchange_ms_p50=0.1432
+c1 sampled rank=0 draft trials=20 exchange_ms_p50=0.1018
+c1 sampled rank=0 prefix trials=20 exchange_ms_p50=0.0574
+c1 sampled rank=0 winner trials=20 exchange_ms_p50=0.0456
+c8 greedy rank=1 dense trials=20 exchange_ms_p50=0.5687 sent_bytes_p50=12865536 sample_ms_p50=0.8729
+c8 greedy rank=1 packet trials=20 exchange_ms_p50=0.0970 sent_bytes_p50=1400832 sample_ms_p50=1.3159
+c8 greedy rank=0 dense trials=20 exchange_ms_p50=0.5664 sent_bytes_p50=12865536 sample_ms_p50=0.8727c8 greedy rank=1 target trials=20 exchange_ms_p50=0.5687
+
+c8 greedy rank=1 prefix trials=20 exchange_ms_p50=0.0970
+c8 greedy rank=0 packet trials=20 exchange_ms_p50=0.1020 sent_bytes_p50=532480 sample_ms_p50=1.3221
+c8 greedy rank=0 target trials=20 exchange_ms_p50=0.5664
+c8 greedy rank=0 prefix trials=20 exchange_ms_p50=0.1020
+c8 sampled rank=1 dense trials=20 exchange_ms_p50=0.8515 sent_bytes_p50=18494208 sample_ms_p50=1.3163c8 sampled rank=0 dense trials=20 exchange_ms_p50=0.8472 sent_bytes_p50=18494208 sample_ms_p50=1.3116
+
+c8 sampled rank=1 packet trials=20 exchange_ms_p50=0.1695 sent_bytes_p50=2074688 sample_ms_p50=1.4396c8 sampled rank=0 packet trials=20 exchange_ms_p50=0.1788 sent_bytes_p50=783424 sample_ms_p50=1.4462
+
+c8 sampled rank=0 target trials=20 exchange_ms_p50=0.5644c8 sampled rank=1 target trials=20 exchange_ms_p50=0.5698
+
+c8 sampled rank=1 draft trials=20 exchange_ms_p50=0.2835c8 sampled rank=0 draft trials=20 exchange_ms_p50=0.2805
+
+c8 sampled rank=0 prefix trials=20 exchange_ms_p50=0.1302c8 sampled rank=1 prefix trials=20 exchange_ms_p50=0.1236
+
+c8 sampled rank=1 winner trials=20 exchange_ms_p50=0.0482c8 sampled rank=0 winner trials=20 exchange_ms_p50=0.0492
+
+c16 greedy rank=1 dense trials=20 exchange_ms_p50=1.0789 sent_bytes_p50=25731072 sample_ms_p50=1.4077c16 greedy rank=0 dense trials=20 exchange_ms_p50=1.0725 sent_bytes_p50=25731072 sample_ms_p50=1.3992
+
+c16 greedy rank=0 packet trials=20 exchange_ms_p50=0.1559 sent_bytes_p50=1064960 sample_ms_p50=1.3034c16 greedy rank=1 packet trials=20 exchange_ms_p50=0.1500 sent_bytes_p50=2801664 sample_ms_p50=1.3305
+
+c16 greedy rank=0 target trials=20 exchange_ms_p50=1.0725c16 greedy rank=1 target trials=20 exchange_ms_p50=1.0789
+
+c16 greedy rank=0 prefix trials=20 exchange_ms_p50=0.1559c16 greedy rank=1 prefix trials=20 exchange_ms_p50=0.1500
+
+c16 sampled rank=1 dense trials=20 exchange_ms_p50=1.5458 sent_bytes_p50=36988416 sample_ms_p50=1.9861
+c16 sampled rank=1 packet trials=20 exchange_ms_p50=0.2332 sent_bytes_p50=4149376 sample_ms_p50=1.1199
+c16 sampled rank=1 target trials=20 exchange_ms_p50=1.0440
+c16 sampled rank=1 draft trials=20 exchange_ms_p50=0.4948
+c16 sampled rank=1 prefix trials=20 exchange_ms_p50=0.1986
+c16 sampled rank=1 winner trials=20 exchange_ms_p50=0.0310
+c16 sampled rank=0 dense trials=20 exchange_ms_p50=1.5484 sent_bytes_p50=36988416 sample_ms_p50=2.0183
+c16 sampled rank=0 packet trials=20 exchange_ms_p50=0.2175 sent_bytes_p50=1566848 sample_ms_p50=1.1023
+c16 sampled rank=0 target trials=20 exchange_ms_p50=1.0409
+c16 sampled rank=0 draft trials=20 exchange_ms_p50=0.4982
+c16 sampled rank=0 prefix trials=20 exchange_ms_p50=0.2071
+c16 sampled rank=0 winner trials=20 exchange_ms_p50=0.0097
+PASS verify_shard GPU TP2 IDs, accept counts, and exchange checks
