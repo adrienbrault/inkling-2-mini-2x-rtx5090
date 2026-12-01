@@ -1,0 +1,5 @@
+# Boot memory, KV pool and verify-shard counters of the served configuration (image sm120-r31 (r29 + verify-shard + the ordered GEMM; `VLLM_INKLING_VERIFY_SHARD=1`), 1M window, inkling-2-mini only (no adapter)), 2026-12-01
+
+The boot of `20261201T212309Z-inkling2-specbench-served-r31`. `boot-memory.txt` holds the server log's memory, KV, dual-batch-overlap and overlay lines (timestamps stripped), `server.txt` the image id, server arguments and VLLM_/TRITON_ environment (as recorded by the unit), `phases.json` the boot phase timings, `vram-*.txt` the GPU memory after the prefill cells and at the end. vLLM's `GPU KV cache size` is its full-window admission estimate; the live capacity probe (`bench/kv_capacity.py`) was not re-run on this configuration.
+
+`verify-shard-counters.txt` is the last `INKLING_VERIFY_SHARD` counter line of the server log, after every unit of the re-measure (Spec-Bench, code at depth, prefill, agent replay, tool-eval trial, GSM8K): 65,675 verify steps took the packet path and 3,381 the dense exchange (share 0.951). `graph_fast` is counted only with `--cudagraph-metrics`, which the served configuration does not pass.

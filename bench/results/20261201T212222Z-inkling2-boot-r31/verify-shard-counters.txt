@@ -1,0 +1,1 @@
+(Worker_TP0 pid=134) INFO 12-01 21:44:23 [inkling_verify_shard.py:1128] INKLING_VERIFY_SHARD fast=65675 fallback=3381 share=0.951 mixed=5175 mixed_fast=4785 skip_drafts=978 resume_drafts=59 graph_fast=0 greedy_fast=23514 sampled_fast=42161

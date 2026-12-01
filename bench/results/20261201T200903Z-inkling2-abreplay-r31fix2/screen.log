@@ -1,0 +1,24 @@
+2026-12-01T20:09:03Z A1 boot: (defaults)
+A1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:16:49Z A1 post: rc=0
+A1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 187.7, "aggregate": 1611.8, "ttft_median_ms": 67.2, "wall_output_tok_s": 1388.5}
+2026-12-01T20:17:17Z V1 boot: IMAGE=sha256:39141b3a144214ad811fe704cff45eebf2c7c78c9498985ba1c3b9bed4221be8 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1|VLLM_INKLING_ORDERED_GEMM=1|VLLM_INKLING_VERIFY_SHARD=1
+V1: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:24:52Z V1 post: rc=0
+V1 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 190.3, "aggregate": 1646.8, "ttft_median_ms": 67.3, "wall_output_tok_s": 1405.4}
+2026-12-01T20:25:19Z V2 boot: IMAGE=sha256:39141b3a144214ad811fe704cff45eebf2c7c78c9498985ba1c3b9bed4221be8 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1|VLLM_INKLING_ORDERED_GEMM=1|VLLM_INKLING_VERIFY_SHARD=1
+V2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:32:39Z V2 post: rc=0
+V2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 192.8, "aggregate": 1673.8, "ttft_median_ms": 64.0, "wall_output_tok_s": 1436.6}
+2026-12-01T20:33:06Z A2 boot: (defaults)
+A2: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:41:02Z A2 post: rc=0
+A2 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 190.7, "aggregate": 1616.3, "ttft_median_ms": 65.6, "wall_output_tok_s": 1384.7}
+2026-12-01T20:41:31Z A3 boot: (defaults)
+A3: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:49:10Z A3 post: rc=0
+A3 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 187.0, "aggregate": 1601.8, "ttft_median_ms": 65.5, "wall_output_tok_s": 1359.4}
+2026-12-01T20:49:38Z V3 boot: IMAGE=sha256:39141b3a144214ad811fe704cff45eebf2c7c78c9498985ba1c3b9bed4221be8 DENV=VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1|VLLM_DECODE_STEP_BUDGET=1024|VLLM_INKLING_CONV_PAGE=1|VLLM_INKLING_DRAFT_SHARD=1|VLLM_USE_RUST_FRONTEND=1|VLLM_INKLING_LORA_SKIP=1|VLLM_INKLING_LORA_HEAD=1|VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1|VLLM_INKLING_PREFILL_SPLIT=1|VLLM_INKLING_PREFILL_SHORT=1|VLLM_INKLING_DBO_KEEP_PCIE=1|VLLM_INKLING_ORDERED_GEMM=1|VLLM_INKLING_VERIFY_SHARD=1
+V3: greedy identical to A1 8/8 (short 8/8, long 0/0)
+2026-12-01T20:56:50Z V3 post: rc=0
+V3 specbench {"c": 8, "requests": 120, "per_stream_decode_median": 194.1, "aggregate": 1677.2, "ttft_median_ms": 64.6, "wall_output_tok_s": 1437.2}
