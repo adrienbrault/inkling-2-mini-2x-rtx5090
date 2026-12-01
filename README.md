@@ -21,9 +21,9 @@ Served configuration, one boot on 2026-12-01 at stock power limits ([how the num
 
 Blue: code with a 2K append, averaged over the 1K / 32K / 64K cached depths. Brown: Spec-Bench. Grey dashed: Spec-Bench without the drafter, on an earlier image ([`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)).
 
-- **Agent sessions**: 861 tok/s summed with 10 coding-agent sessions replayed at once (prompts of about 39K to 202K tokens, mostly cached), 166 per stream, first token 0.17 s median and 0.62 s p90; 514 tok/s with 6 sessions (240 per stream), first token 0.10 s median. These time-window replays move by several percent from boot to boot (892 and 522 on the r29 boot earlier the same day); same-session comparisons measured no decode change at 10 sessions from either of the day's last two changes ([what changed](#what-changed-on-2026-12-01)).
+- **Agent sessions**: 861 tok/s summed with 10 coding-agent sessions replayed at once (prompts of about 39K to 202K tokens, mostly cached), 166 per stream, first token 0.17 s median and 0.62 s p90; 514 tok/s with 6 sessions (240 per stream), first token 0.10 s median. These time-window replays move by several percent from boot to boot (892 and 522 on the r29 boot earlier the same day); same-session comparisons put the effect of the day's last two changes at 10 sessions within the spread between boots ([what changed](#what-changed-on-2026-12-01)).
 - **1 agent**: 416 tok/s on Spec-Bench with a median first token of 33 ms. Cached code with a 2K append: 507 / 565 / 471 tok/s at 1K / 32K / 64K depth (one request per cell, so the rate follows how predictable the task is).
-- **8 agents**: 1,626 tok/s summed on Spec-Bench (203 each, first token 69 ms); 1,953 on cached code at 1K (224 each). This is the load where the ordered GEMM helps: +3.3 % on Spec-Bench in a same-session screen.
+- **8 agents**: 1,626 tok/s summed on Spec-Bench (203 each, first token 69 ms); 1,953 on cached code at 1K (224 each). This is the only load screened for the ordered GEMM: +3.3 % on Spec-Bench in a same-session screen.
 - **16 agents**: 2,434 tok/s summed on Spec-Bench (152 each, first token 95 ms); 2,931 on cached code at 1K (153 each); 2,419 at 64K cached context (124 each).
 
 ![Cold prefill rate and time to first token versus prompt length](docs/img/prefill.svg)
@@ -39,7 +39,7 @@ Three changes, served one after the other the same day:
 
 1. **Split-KV prefill attention** (morning, image r28): the overlay splits the prefill attention of the full-attention layers across the GPU when a chunk reads at least 8,192 cached tokens ([split-KV prefill attention](#split-kv-prefill-attention)). That is the shape of every agent turn over a long conversation, and of the later chunks of a long cold prompt.
 2. **Dual-batch overlap** (afternoon, image r29): every prefill step of at least 1,536 tokens runs as two halves, and each half's all-reduce between the cards overlaps the other half's compute; decode steps are never split ([dual-batch overlap](#dual-batch-overlap)).
-3. **Ordered BF16 GEMM** (evening, image r30): the bf16 projections of verify steps with 17 to 64 token rows (3 to 8 requests decoding together) run on a Triton tile whose output is bit-identical to cuBLAS ([ordered GEMM](#ordered-bf16-gemm)).
+3. **Ordered BF16 GEMM** (late afternoon, image r30): the bf16 projections of verify steps with 17 to 64 token rows (3 to 8 requests decoding together) run on a Triton tile whose output is bit-identical to cuBLAS ([ordered GEMM](#ordered-bf16-gemm)).
 
 | | before | now | measured |
 | --- | ---: | ---: | --- |
@@ -50,7 +50,7 @@ Three changes, served one after the other the same day:
 | overlap: first token of a 2.2K-token turn over 100K cached tokens | 0.203 s | 0.184 s | same screen |
 | overlap: decode at 10 agent sessions, fixed work (tok/s of service) | 167.5 | 166.0 | same screen; −0.9 %, inside the spread between two boots of one configuration |
 | ordered GEMM: Spec-Bench aggregate at 8 streams | 1,584 tok/s | 1,636 tok/s | r29 against r30, same session, two boots each, means; +3.3 %, the boots do not overlap (1,592 / 1,576 against 1,626 / 1,645) ([screen](bench/results/20261201T150040Z-inkling2-abreplay-r30)) |
-| ordered GEMM: decode at 10 agent sessions, fixed work (tok/s of service) | 168.4 | 161.6 | same screen; −4 %, inside the 5 % between r29's own two boots (164.3 / 172.4). Ten sessions put about 80 rows in a verify step, above the tile's 64, so no change is expected there |
+| ordered GEMM: decode at 10 agent sessions, fixed work (tok/s of service) | 168.4 | 161.6 | same screen; −4.0 %, against 5 % between r29's own two boots (164.3 / 172.4): unresolved with two boots per arm, neither a gain nor a ruled-out loss. The tile is engaged at this load (about 4 requests decode per step, about 30 rows) |
 | ordered GEMM: greedy output and logprobs | | identical | same screen: 8 of 8 greedy outputs and 12 of 12 logprob dumps bit for bit on every boot |
 | all three: cold 246K-token prompt, first token | 28.2 s | 17.9 s | the 2026-11-22 r13 boot against the 2026-12-01 served r30 boot |
 
@@ -192,7 +192,7 @@ Served configuration (image `sm120-r30`, both prefill flags, dual-batch overlap,
 | tool-eval-bench 3.0.0, 69 scenarios, 4 trials, T=1.0, 8 in parallel | trial mean 87.8 (sd 2.5), median 87.5 | 2026-12-01, [`tooleval30-r30`](bench/results/20261201T161235Z-inkling2-tooleval30-r30) |
 | GSM8K, lm-eval 0.4.12, 5-shot, n=200, T=0, `reasoning_effort` none | 94.5 % flexible extract (se 1.6); 67.0 % strict match | 2026-12-01, [`quality-r30`](bench/results/20261201T154928Z-inkling2-quality-r30) |
 
-Served-path smoke checks on the same boot passed a tool call, an image input and four sampled generations at temperature 0.8 with the drafter (2026-12-01, [`quality-r30`](bench/results/20261201T154928Z-inkling2-quality-r30)). GSM8K's strict-match score was 66.0, 69.0 and 67.0 % on the r28, r29 and r30 boots with flexible extraction at 94.5 % on all three; the harness sends its requests concurrently, and batched output varies run to run on this engine ([caveats](#output-checks-and-caveats)).
+Served-path smoke checks on the same boot passed a tool call, an image input and four sampled generations at temperature 0.8 with the drafter (2026-12-01, [`quality-r30`](bench/results/20261201T154928Z-inkling2-quality-r30)). GSM8K's strict-match score was 66.0, 69.0 and 67.0 % on the r28, r29 and r30 boots with flexible extraction at 94.5 % on all three; the harness sends 4 requests at a time ([`bench/gsm8k.sh`](bench/gsm8k.sh)), and batched output varies run to run on this engine ([caveats](#output-checks-and-caveats)).
 
 Memory per card on 2026-12-01: 10.14 GiB for weights and non-torch memory, 15.23 GiB for the KV cache (24,950 blocks), 2.46 GiB kept for transient activations, and 0.60 GiB for CUDA graphs, inside a 28.88 GiB budget at 0.92 utilization ([boot memory](bench/results/20261201T154928Z-inkling2-boot-r30/boot-memory.txt)). How many tokens of context the pool holds at once was measured on an earlier configuration with 23,734 blocks per card: about 1.42M ([history](#historical-configurations)); it was not re-measured on this boot.
 
@@ -218,7 +218,7 @@ Inkling-2-Mini attends to the whole conversation in one layer of six; the others
 
 With `VLLM_INKLING_PREFILL_SPLIT=1`, a chunk that reads at least 8,192 cached keys is split along the keys: each part of the GPU reads its own slice of the cache, and a small kernel that the decode path already uses merges the partial results. Key blocks that lie beyond the relative-position bias of every row in the tile skip the bias work. Shorter chunks and the sliding-window layers are unchanged. `VLLM_INKLING_PREFILL_SHORT=1` runs short single-request chunks with smaller tiles of the same kernel, which is bitwise identical. On one card the attention call for a 93-token tail over 128K cached keys went from 9.07 ms to 0.57 ms, and for a 2,048-token chunk from 18.1 ms to 8.7 ms ([kernel bench](bench/results/20261201T015020Z-inkling2-prefill-attn-bench)).
 
-**Numerics**: split-KV is not bit-identical. Merging partial softmax sums changes the order of fp32 additions, so about half of the attention outputs differ from the day-0 kernel in the last bf16 bit, at the same distance from an fp32 reference ([GPU test](bench/results/20261201T034300Z-inkling2-r28-gpu-test): 45 of 45 case-trials within one bf16 row-ulp). Measured end to end on 12 long prompts (greedy, 64 tokens, top-20 logprobs), the drift from r26 to r28 has a KL mean of 0.0088; the same r26 server drifts by 0.0086 between a prompt sent alone and the same prompt sent beside six other requests, which happens on every concurrent turn ([fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor)). Prompts under 8,192 tokens are unaffected by split-KV: the 8 short greedy prompts of the screen matched r26 exactly. The served configuration adds dual-batch overlap on top, which has its own drift ([below](#dual-batch-overlap)); output quality on the served boot: tool-eval 89.5 ± 1.3 and GSM8K 94.5 % (above).
+**Numerics**: split-KV is not bit-identical. Merging partial softmax sums changes the order of fp32 additions, so about half of the attention outputs differ from the day-0 kernel in the last bf16 bit, at the same distance from an fp32 reference ([GPU test](bench/results/20261201T034300Z-inkling2-r28-gpu-test): 45 of 45 case-trials within one bf16 row-ulp). Measured end to end on 12 long prompts (greedy, 64 tokens, top-20 logprobs), the drift from r26 to r28 has a KL mean of 0.0088; the same r26 server drifts by 0.0086 between a prompt sent alone and the same prompt sent beside six other requests, which happens on every concurrent turn ([fidelity floor](bench/results/20261201T034351Z-inkling2-fidelity-floor)). Prompts under 8,192 tokens are unaffected by split-KV: the 8 short greedy prompts of the screen matched r26 exactly. The served configuration adds dual-batch overlap on top, which has its own drift ([below](#dual-batch-overlap)); output quality on the served boot: tool-eval 87.8 ± 2.5 and GSM8K 94.5 % (above).
 
 The full screen, the gate of the four upstream fixes and the fidelity table are in [Configuration](docs/CONFIGURATION.md#split-kv-prefill-attention-and-upstream-fixes-r26-r28).
 
@@ -256,10 +256,10 @@ Speed, same session against r29, two boots each, no adapter ([`abreplay-r30`](be
 | --- | ---: | ---: | ---: |
 | Spec-Bench aggregate at 8 streams | 1,592 / 1,576 tok/s | 1,626 / 1,645 tok/s | +3.3 % (means) |
 | Spec-Bench per-stream median at 8 streams | 181 / 183 tok/s | 192 / 189 tok/s | +5 % |
-| decode at 10 agent sessions, fixed work (tok/s of service) | 164.3 / 172.4 | 158.0 / 165.3 | −4 %, inside r29's own 5 % spread |
+| decode at 10 agent sessions, fixed work (tok/s of service) | 164.3 / 172.4 | 158.0 / 165.3 | −4.0 %, unresolved (r29's own boots differ by 5 %) |
 | cold 128K-token prompt, first token | 7.68 / 7.63 s | 7.67 / 7.73 s | none |
 
-Only Spec-Bench at 8 streams was screened. At 10 agent sessions a verify step carries about 80 rows, above the tile's 64, so no gain was expected there; at 16 streams it is about 128 rows. On the served boot, 4 and 16 streams measured 1,026 and 2,434 tok/s against 1,035 and 2,441 on the r29 boot (single boots each, within run-to-run variation). Prefill is unchanged.
+Only Spec-Bench at 8 streams was screened for speed. In the fixed-work replay at 10 sessions about 4 requests decode per step on average (about 30 rows, inside the routed range), so the tile is engaged there too; its −4.0 % is within the 5 % between r29's own two boots and stays unresolved with two boots per arm. At 16 streams of Spec-Bench a verify step carries 128 rows, above the routes. On the served boot, 4 and 16 streams measured 1,026 and 2,434 tok/s against 1,035 and 2,441 on the r29 boot (single boots each, within run-to-run variation). Prefill is unchanged.
 
 ## What the stack is
 
