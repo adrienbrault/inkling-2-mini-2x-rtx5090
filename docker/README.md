@@ -23,12 +23,13 @@ The target's cache can be fp8 (Inkling's own kernels write it); `scripts/serve.s
 
 ## Images
 
-[`Dockerfile`](Dockerfile) has three stages, and [`scripts/build-image.sh`](../scripts/build-image.sh) builds the two that are served:
+[`Dockerfile`](Dockerfile) has four stages, and [`scripts/build-image.sh`](../scripts/build-image.sh) builds the two that are served:
 
 | Stage | Contents | Tag | Served by |
 | --- | --- | --- | --- |
-| `r14` | the day-0 base plus the patches from `patch_dspark.py` to `patch_ropetable.py` below | not tagged | (common base of the two others) |
-| `r28` | `r14` + the four upstream fixes in [`upstream/`](upstream) (r26) + `patch_prefill_split.py` (r28) | `inkling2-rtx5090:sm120-r28` | `scripts/serve.sh` with the default DSpark drafter (measured 2026-12-01) |
+| `r14` | the day-0 base plus the patches from `patch_dspark.py` to `patch_ropetable.py` below | not tagged | (common base of the others) |
+| `r28` | `r14` + the four upstream fixes in [`upstream/`](upstream) (r26) + `patch_prefill_split.py` (r28) | not tagged by the build script (`--target r28` builds it) | the DSpark default on the morning of 2026-12-01; base of `r29` |
+| `r29` | `r28` + `patch_dbo_keep_pcie.py` (r29) | `inkling2-rtx5090:sm120-r29` | `scripts/serve.sh` with the default DSpark drafter (measured 2026-12-01) |
 | `r15` | `r14` + `patch_dflash2_sm120.py` | `inkling2-rtx5090:sm120-r15` | `DRAFTER=dflash2` (`scripts/build-image.sh dflash2`, measured 2026-11-24) |
 
 ## Patch order
@@ -48,6 +49,7 @@ Paths below are relative to the installed `vllm` package. `None` in the predeces
 | `patch_ropetable.py` | `models/inkling2/nvidia/dspark.py`, `models/inkling2/nvidia/ops/dspark.py` | `patch_dspark.py` and `patch_draftshard.py` (hashes `dspark.py` after them) | `VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=1` at model load. | Optional memory patch (r14). |
 | `upstream/pr70246.diff`, `pr69452.diff`, `pr69288.diff`, `pr61087.diff` (stage `r28`, applied with `patch -F0`) | `models/inkling2/nvidia/ops/sconv.py`, `models/inkling2/nvidia/ops/attention_sm90.py`, `models/inkling2/nvidia/ops/trtllm_bmm.py`, `lora/ops/triton_ops/lora_shrink_op.py` | None: no earlier patch edits these files; `patch` refuses any hunk that does not apply exactly | None. #70246 fixes short-conv prefill tiles that end in padding; #69452 and #69288 stop Triton from recompiling these kernels for new prompt sizes; #61087 caps the LoRA shrink split-K (adapter only). | Required by `patch_prefill_split.py`, which pins the #69452 output of `attention_sm90.py`. |
 | `patch_prefill_split.py` (stage `r28`) | `models/inkling2/nvidia/attention.py` (three insertions); writes `models/inkling2/nvidia/ops/attention_prefill_sm120.py`. Reads `ops/attention_sm90.py` and `ops/attention.py` without editing them. | `pr69452.diff` for `attention_sm90.py`; the two other inputs are the base files. It also pins both outputs. | `VLLM_INKLING_PREFILL_SPLIT=1` and `VLLM_INKLING_PREFILL_SHORT=1`, both default off; any other value fails the boot. | Optional performance patch (r28), on in `scripts/serve.sh`. |
+| `patch_dbo_keep_pcie.py` (stage `r29`) | `distributed/device_communicators/flashinfer_pcie_ipc_all_reduce.py` (warmup branch), `distributed/device_communicators/cuda_communicator.py` (all-reduce dispatch) | None: no earlier patch edits these files | `VLLM_INKLING_DBO_KEEP_PCIE=1`, default off; it only acts with `--enable-dbo`. | Optional performance patch (r29), on in `scripts/serve.sh` together with the dual-batch overlap flags. |
 | `patch_dflash2_sm120.py` (stage `r15`) | `model_executor/models/qwen3_dflash.py`, `model_executor/models/qwen3_dflash2.py`, `_custom_ops.py`, `v1/worker/gpu/spec_decode/dflash/utils.py` | None (hashes the clean base files) | `VLLM_INKLING_DFLASH2_SM120=1`, `"attention_backend":"TRITON_ATTN"`, `--ir-op-priority` on native norms and RoPE, `--compilation-config {"custom_ops":["-silu_and_mul"]}` (all set by `scripts/serve.sh` for `DRAFTER=dflash2`). | Required for the DFlash2 drafter on the pinned SM120 base. |
 
 The guards expect each replacement anchor exactly once in the input. The DFlash2 block parses its four files and checks
@@ -88,8 +90,8 @@ core cannot serve as the reference on SM120, because its non-neox rotary has no 
 `"kv_cache_dtype":"auto"` (bf16) for the same reason: the scatter covers unquantized caches only, while the target keeps
 fp8.
 
-Every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`. The r15 image has none of the r26 or r28 changes; the
-DSpark default is served from the separate r28 image.
+Every DFlash2 edit is behind `VLLM_INKLING_DFLASH2_SM120=1`. The r15 image has none of the r26, r28 or r29 changes; the
+DSpark default is served from the separate r29 image.
 
 ## Upstream fixes (r26)
 
@@ -122,6 +124,23 @@ On one RTX 5090 the attention call for a 93-token tail over 128K cached keys wen
 
 **Generated file.** The served image's `attention_prefill_sm120.py` (sha256 `da0eb12f...`) differs from the one this patch generates (`3e0dd998...`) in two comment lines that named the author's working files; the code is identical, and `attention.py` matches byte for byte (`e222242c...`).
 
+## Dual-batch overlap with the PCIe all-reduce kept (r29)
+
+At tensor parallel 2 every layer application all-reduces its attention output and its expert output over PCIe: 96 all-reduces per chunk, each 0.41 ms for a 2,048-token chunk with NCCL ([microbench](../bench/results/20261201T094129Z-inkling2-nccl-bench)), 15 to 38 % of a long prefill in a 2026-11-30 profile taken before split-KV. vLLM's dual-batch overlap with the `all-reduce-overlap` schedule ([vllm#63483](https://github.com/vllm-project/vllm/pull/63483), already in the day-0 image) splits a step into two halves and runs one half's all-reduce on a second stream while the other half computes. `scripts/serve.sh` enables it for prefill steps of at least 1,536 tokens, which in practice means the 2,048-token chunks of a long prompt or of an agent turn, and never for decode (`--dbo-decode-token-threshold 1000000`).
+
+On its own the flag cost decode about 10 % in the 2026-12-01 overlap screen: when dual-batch overlap is configured, vLLM's FlashInfer PCIe IPC wrapper switches itself off at warmup ("does not yet support DBO or multi-ubatch execution"), so every decode step, although never split, fell back to NCCL ([overlap screen](../bench/results/20261201T095630Z-inkling2-abreplay-overlap)). `patch_dbo_keep_pcie.py` keeps the backend under `VLLM_INKLING_DBO_KEEP_PCIE=1`:
+
+- the warmup sets the backend up as without dual-batch overlap and logs "kept under DBO for unsplit steps";
+- `CudaCommunicator.all_reduce` skips it while a microbatch context is active, so the all-reduces of the two halves of a split step go to NCCL, and unsplit steps use FlashInfer as before.
+
+Unset, the two files behave as the base after one environment read at import. The patch pins the SHA-256 of both inputs.
+
+**Measured** (same session, two boots per arm, no adapter, [r29 screen](../bench/results/20261201T105924Z-inkling2-abreplay-r29)): cold 128K-token prompt 8.91 s to 7.72 s (means of two boots), agent turn over 100K cached tokens 0.203 to 0.184 s, fixed-work decode at 10 agent sessions 167.5 to 166.0 tok/s of service (-0.9 %, inside the spread between boots of one arm). A 768-token threshold, which also splits the agent replay's mixed steps, gained nothing more on prefill and lowered fixed-work decode by 3.8 % ([768 screen](../bench/results/20261201T124227Z-inkling2-abreplay-r29-t768)).
+
+**Numerics.** Splitting a step changes which tokens share a kernel launch, so outputs are not bit-identical to r28: on 12 long prompts (greedy, 64 tokens, top-20 logprobs) the KL mean against r28 is 0.0112, 1 of 12 prompts identical throughout and 24 tokens matched on average before the first difference; two boots of each arm are bit for bit identical. For scale, the same server drifts by 0.0086 between a prompt sent alone and under concurrent load ([fidelity floor](../bench/results/20261201T034351Z-inkling2-fidelity-floor)). The 8 short greedy prompts (29 to 56 tokens) matched r28 exactly.
+
+**LoRA.** vLLM refuses dual-batch overlap together with `--enable-lora`, so `scripts/serve.sh` leaves it off with `ABLIT=1`.
+
 ## Decode products moved off cuBLAS
 
 The overlay routes the loop controllers' bf16 down projection to a Triton kernel on selected SM12x decode shapes and uses Inkling's own GEMV for short-conv dynamic taps. The code keeps the cuBLAS paths outside the selected shapes. See [`patch_decode.py`](patch_decode.py) and [`decode_sm120.py`](decode_sm120.py).
@@ -141,4 +160,4 @@ The historical r8/r10 comparison matched 11 lone-request outputs with greedy and
 
 ## Credits
 
-The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The r26 layer applies four vLLM pull requests and r28's split-KV design follows the idea of [vllm#70582](https://github.com/vllm-project/vllm/pull/70582) (split-KV prefill for a short chunk over a long cached prefix); both are credited in [`THIRD_PARTY.md`](../THIRD_PARTY.md). The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.
+The [RTX PRO 6000 recipe](https://github.com/hyudryu/Inkling-2-Mini-2xRTXPro6000) inspired moving the loop-controller and short-conv products off cuBLAS on SM120. The [third-party credits](../THIRD_PARTY.md) identify the vLLM and Inkling code in the overlay, including the Llama and Qwen3 logits path, Inkling GEMV and the generated Gumbel sampler. The r26 layer applies four vLLM pull requests, r29 builds on the dual-batch overlap schedule of [vllm#63483](https://github.com/vllm-project/vllm/pull/63483) and r28's split-KV design follows the idea of [vllm#70582](https://github.com/vllm-project/vllm/pull/70582) (split-KV prefill for a short chunk over a long cached prefix); all are credited in [`THIRD_PARTY.md`](../THIRD_PARTY.md). The image build copies the project's licence texts and credits into `/usr/share/doc/inkling-overlay/`.

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Serve Inkling-2-Mini on two RTX 5090s with vLLM: tensor parallel 2, the checkpoint's DSpark drafter, 1,048,576-token
-# context, fp8 KV cache and split-KV prefill attention (overlay r28), serving the one name inkling-2-mini. The
-# abliterated name (ABLIT=1) and the DFlash2 drafter (DRAFTER=dflash2 with DRAFT_DIR) are opt-in.
+# context, fp8 KV cache, split-KV prefill attention (overlay r28) and dual-batch overlap of long prefill steps (overlay
+# r29), serving the one name inkling-2-mini. The abliterated name (ABLIT=1) and the DFlash2 drafter (DRAFTER=dflash2
+# with DRAFT_DIR) are opt-in.
 #
-#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay (r28)
+#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay (r29)
 #   MODEL_DIR=/path/to/Inkling-2-Mini bash scripts/serve.sh         # the first launch per image warms the Triton cache
 #   # optional abliterated name inkling-2-mini-ablit beside inkling-2-mini:
 #   scripts/fetch-adapter.sh /path/to/Inkling-2-Mini-ablit           # once
@@ -27,6 +28,11 @@
 # chunks). Before the first boot of an image it runs docker/warm_cache.py on one GPU, which compiles every Triton
 # variant those flags can launch into CACHE_DIR, so their first use does not compile on the request path
 # (WARM_CACHE=0 skips it).
+# With DSpark at TP2 and no adapter it also sets DBO=1: vLLM's dual-batch overlap (--enable-dbo, all-reduce-overlap
+# schedule) splits prefill steps of >= 1,536 tokens into two halves whose all-reduces overlap the other half's compute;
+# decode steps never split. VLLM_INKLING_DBO_KEEP_PCIE=1 (overlay r29) keeps the FlashInfer PCIe IPC all-reduce for
+# those unsplit steps, which vLLM otherwise switches off under DBO. Not bitwise, see README "Dual-batch overlap".
+# vLLM refuses DBO together with LoRA, so ABLIT=1 leaves DBO off.
 set -euo pipefail
 
 die() { printf 'serve.sh: %s\n' "$*" >&2; exit 1; }
@@ -64,7 +70,7 @@ DRAFTER=${DRAFTER:-dspark}
 if [[ $DRAFTER == dflash2 ]]; then
   IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r15}
 else
-  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r28}
+  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r29}
 fi
 WARM_CACHE=${WARM_CACHE:-1}
 DRAFT_DIR=${DRAFT_DIR:-}
@@ -116,9 +122,15 @@ prefill_attn=0
 if [[ $DRAFTER == dspark && $tp2 == 1 ]]; then prefill_attn=1; fi
 VLLM_INKLING_PREFILL_SPLIT=${VLLM_INKLING_PREFILL_SPLIT:-$prefill_attn}
 VLLM_INKLING_PREFILL_SHORT=${VLLM_INKLING_PREFILL_SHORT:-$prefill_attn}
+# Dual-batch overlap (overlay r29): on for the served DSpark TP2 configuration without the adapter, off otherwise
+# (vLLM refuses DBO with LoRA; the DFlash2 image has no r29 code; other combinations are unmeasured).
+dbo=0
+if [[ $DRAFTER == dspark && $tp2 == 1 && $ABLIT == 0 ]]; then dbo=1; fi
+DBO=${DBO:-$dbo}
+VLLM_INKLING_DBO_KEEP_PCIE=${VLLM_INKLING_DBO_KEEP_PCIE:-$DBO}
 for name in FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_USE_RUST_FRONTEND \
             VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_INKLING_CONVPAGE_PROBE \
-            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT WARM_CACHE; do
+            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT DBO VLLM_INKLING_DBO_KEEP_PCIE WARM_CACHE; do
   [[ ${!name} =~ ^[01]$ ]] || die "$name must be 0 or 1"
 done
 [[ $DRAFTER == dflash2 || $DRAFTER == dspark || $DRAFTER == none ]] ||
@@ -134,6 +146,10 @@ fi
   die "VLLM_INKLING_DRAFT_SHARD=1 requires two GPUs, DSpark and BATCH_SHARDED_SAMPLING=1"
 [[ ($VLLM_INKLING_PREFILL_SPLIT == 0 && $VLLM_INKLING_PREFILL_SHORT == 0) || $DRAFTER != dflash2 ]] ||
   die "the DFlash2 image (overlay r15) has no r28 prefill attention: leave VLLM_INKLING_PREFILL_SPLIT/SHORT at 0"
+[[ ($DBO == 0 && $VLLM_INKLING_DBO_KEEP_PCIE == 0) || $DRAFTER != dflash2 ]] ||
+  die "the DFlash2 image (overlay r15) has no r29 code: leave DBO and VLLM_INKLING_DBO_KEEP_PCIE at 0"
+[[ $DBO == 0 || $tp2 == 1 ]] || die "DBO=1 requires two GPUs"
+[[ $DBO == 0 || $ABLIT == 0 ]] || die "DBO=1 cannot be combined with ABLIT=1: vLLM refuses dual-batch overlap with LoRA"
 
 [[ $MODEL_DIR == /* && -d $MODEL_DIR && -r $MODEL_DIR && -x $MODEL_DIR ]] ||
   die "MODEL_DIR must be an absolute path to a readable checkpoint directory"
@@ -240,7 +256,7 @@ server_args=(/models/inkling-2-mini --served-model-name inkling-2-mini --port 80
              --enable-prompt-tokens-details --kv-cache-dtype "$KV_CACHE_DTYPE")
 for name in VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD \
             VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND VLLM_INKLING_CONVPAGE_PROBE \
-            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT; do
+            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT VLLM_INKLING_DBO_KEEP_PCIE; do
   if [[ ${!name} == 1 ]]; then docker_args+=(-e "$name=1"); fi
 done
 if [[ $DRAFTER == dspark ]]; then
@@ -261,6 +277,12 @@ if [[ $BATCH_SHARDED_SAMPLING == 1 ]]; then server_args+=(--enable-batch-sharded
 if [[ $FAIR_PREFILL == 1 ]]; then
   server_args+=(--long-prefill-token-threshold 768 --long-prefill-token-threshold-adaptive)
 fi
+if [[ $DBO == 1 ]]; then
+  # Split only prefill steps of >= 1,536 tokens (2,048-token chunks into two halves); 768 measured no faster and cost
+  # decode. The decode threshold above any step size keeps every decode step whole.
+  server_args+=(--enable-dbo --dbo-schedule all-reduce-overlap --dbo-prefill-token-threshold 1536
+                --dbo-decode-token-threshold 1000000)
+fi
 if [[ -n $ABLIT_DIR ]]; then
   # overlay r13: with no adapter request in a step, skip the LoRA delta work entirely, and keep Inkling's logits head
   # (the adapter does not touch lm_head), so inkling-2-mini runs as without LoRA. Do not add --specialize-active-lora:
@@ -275,7 +297,8 @@ printf 'Starting Inkling at http://%s:%s (TP%s)\n' "$BIND" "$PORT" "$tp"
 for name in MODEL_DIR CACHE_DIR IMAGE PORT BIND GPUS MAX_MODEL_LEN MAX_NUM_SEQS GPU_MEMORY_UTILIZATION ABLIT ABLIT_DIR \
             DRAFTER DRAFT_DIR KV_CACHE_DTYPE FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC \
             VLLM_DECODE_STEP_BUDGET VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND \
-            VLLM_INKLING_CONVPAGE_PROBE VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT WARM_CACHE; do
+            VLLM_INKLING_CONVPAGE_PROBE VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT DBO VLLM_INKLING_DBO_KEEP_PCIE \
+            WARM_CACHE; do
   printf '  %s=%s\n' "$name" "${!name}"
 done
 exec docker run "${docker_args[@]}" "$IMAGE" "${server_args[@]}"

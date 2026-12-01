@@ -9,12 +9,15 @@
 # r10: DSpark draft sharding (patch_draftshard.py; env VLLM_INKLING_DRAFT_SHARD=1; off = r9): each card samples its
 # vocabulary shard and the cards exchange winners instead of gathering the full-vocabulary draft logits.
 # r26 (2026-11-30): four upstream vLLM fixes. r28 (2026-12-01): split-KV prefill attention (patch_prefill_split.py).
+# r29 (2026-12-01): keep the FlashInfer PCIe IPC all-reduce under dual-batch overlap for unsplit steps
+# (patch_dbo_keep_pcie.py; env VLLM_INKLING_DBO_KEEP_PCIE=1 with --enable-dbo; unset = r28).
 # Base = vllm/vllm-openai:inkling-2-mini pulled 2026-11-21 (image id below; vLLM 0.1.dev25855+g7cb5dae22).
 #
-# Three stages mirror the two served images (scripts/build-image.sh picks the target):
+# Four stages; scripts/build-image.sh picks the target:
 #   r14  the common overlay (r5 to r14), not served on its own any more;
-#   r28  r14 + r26 + r28: the served DSpark image, inkling2-rtx5090:sm120-r28 (the default target, built last);
-#   r15  r14 + the DFlash2 patch: the opt-in DFlash2 image, inkling2-rtx5090:sm120-r15.
+#   r15  r14 + the DFlash2 patch: the opt-in DFlash2 image, inkling2-rtx5090:sm120-r15;
+#   r28  r14 + r26 + r28: the previous DSpark image (2026-12-01 morning), kept as the base of r29;
+#   r29  r28 + r29: the served DSpark image, inkling2-rtx5090:sm120-r29 (the default target, built last).
 FROM vllm/vllm-openai@sha256:c2dc759f5984f69c1e2418c6af7c26eb756f5ed2a8934c768ae1253645d1449e AS r14
 ARG V=/usr/local/lib/python3.14/dist-packages/vllm/models/inkling2/nvidia
 ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
@@ -124,3 +127,15 @@ RUN python3 /tmp/patch_prefill_split.py "$V" && \
     python3 -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" \
         "$V/attention.py" "$V/ops/attention_prefill_sm120.py" && \
     rm /tmp/patch_prefill_split.py
+
+FROM r28 AS r29
+ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
+COPY docker/patch_dbo_keep_pcie.py /tmp/patch_dbo_keep_pcie.py
+RUN python3 /tmp/patch_dbo_keep_pcie.py "$VLLM_DIR" && \
+    python3 /tmp/patch_dbo_keep_pcie.py "$VLLM_DIR" | grep -c 'already patched' | grep -qx 2 && \
+    grep -Fq 'overlay r29 DBO keep PCIe' "$VLLM_DIR/distributed/device_communicators/cuda_communicator.py" && \
+    grep -Fq 'overlay r29 DBO keep PCIe' "$VLLM_DIR/distributed/device_communicators/flashinfer_pcie_ipc_all_reduce.py" && \
+    python3 -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" \
+        "$VLLM_DIR/distributed/device_communicators/cuda_communicator.py" \
+        "$VLLM_DIR/distributed/device_communicators/flashinfer_pcie_ipc_all_reduce.py" && \
+    rm /tmp/patch_dbo_keep_pcie.py
