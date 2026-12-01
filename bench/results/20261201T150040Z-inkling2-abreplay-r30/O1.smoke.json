@@ -1,0 +1,52 @@
+{
+ "tool_call": {
+  "status": 200,
+  "ok": true,
+  "detail": [
+   {
+    "id": "call_cc6ad8f5b8c0498284478365",
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "arguments": "{\"city\":\"Paris\"}"
+    }
+   }
+  ]
+ },
+ "image": {
+  "status": 200,
+  "ok": true,
+  "detail": "Red"
+ },
+ "t08": [
+  {
+   "status": 200,
+   "ok": true,
+   "tokens": 718,
+   "finish": "stop",
+   "head": "Poem:  \nSilicon gardens bloom with light,  \nThousands of tin"
+  },
+  {
+   "status": 200,
+   "ok": true,
+   "tokens": 838,
+   "finish": "stop",
+   "head": "Poem:\nA thousand small eyes open at once,\nlighting pixels wh"
+  },
+  {
+   "status": 200,
+   "ok": true,
+   "tokens": 417,
+   "finish": "stop",
+   "head": "A thousand tiny lanes of light,\nparallel tides in silicon go"
+  },
+  {
+   "status": 200,
+   "ok": true,
+   "tokens": 654,
+   "finish": "stop",
+   "head": "Silica seas fill with tiny lanterns,  \nA million cores lean "
+  }
+ ],
+ "all_ok": true
+}

@@ -1,0 +1,6 @@
+{
+ "snapshot_lines": 8016,
+ "cells_reported": 75824,
+ "cells_with_differing_bits": 0,
+ "note": "counts are cumulative per rank, site, eager/graph and M; shadow-last.txt holds each rank's last report per site"
+}

@@ -1,0 +1,3 @@
+# Cold prefill, pass a, on the served configuration (image sm120-r30 (r29 + the ordered BF16 GEMM tile, bit-identical to cuBLAS), 1M window, inkling-2-mini only (no adapter)), 2026-12-01
+
+[`bench/headline_inkling.py`](../../headline_inkling.py) `prefill`. Same boot as `20261201T154928Z-inkling2-*-r30`. Fresh salted prompts, zero cached tokens, one output token; rate = prompt tokens / client TTFT. `prefill-summary.json` is the unit's one-line-per-cell output reformatted as a JSON array (no value changed). Pass a ran right after the code-at-depth cells, pass b right after pass a. Pass a's 2K cell (0.123 s) is 12 ms slower than pass b's (0.111 s); the cause was not identified.

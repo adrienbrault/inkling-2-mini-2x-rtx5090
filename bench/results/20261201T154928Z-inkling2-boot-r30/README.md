@@ -1,0 +1,3 @@
+# Boot memory and KV pool of the served configuration (image sm120-r30 (r29 + the ordered BF16 GEMM tile, bit-identical to cuBLAS), 1M window, inkling-2-mini only (no adapter)), 2026-12-01
+
+The boot of `20261201T155025Z-inkling2-specbench-served-r30`. `boot-memory.txt` holds the server log's memory, KV, dual-batch-overlap and overlay lines (timestamps stripped), `server.txt` the image id, server arguments and VLLM_/TRITON_ environment, `phases.json` the boot phase timings. vLLM's `GPU KV cache size` is its full-window admission estimate; the live capacity probe (`bench/kv_capacity.py`) was not re-run on this configuration.

@@ -1,0 +1,3 @@
+# Ordered GEMM shadow boot, 2026-12-01
+
+One boot of the served r29 defaults on the r30 image with `VLLM_INKLING_ORDERED_GEMM=shadow`: every routed call computes both the day-0 `linear` (cuBLAS, which it serves) and the ordered tile, and counts on the GPU the BF16 elements whose bits differ, per rank, site, M and eager or CUDA-graph execution. Traffic: the agent replay at 10 sessions (300 s), Spec-Bench at 8 streams, KV-capacity and admission probes, the feature smoke and the greedy prompts. Result: 8,016 snapshot lines, 0 cells with any differing bit (`summary.json`). The throughput of this boot is not representative (both paths run), so its speed figures are not published.
