@@ -13,14 +13,17 @@
 # (patch_dbo_keep_pcie.py; env VLLM_INKLING_DBO_KEEP_PCIE=1 with --enable-dbo; unset = r28).
 # r30 (2026-12-01): ordered BF16 GEMM tile for the M 17-64 projections, bit-identical to cuBLAS
 # (patch_ordered_gemm.py; env VLLM_INKLING_ORDERED_GEMM=1, or =shadow to compare both paths live; unset = r29).
+# r31 (2026-12-01): shard-local verification packets for DSpark at TP2 (patch_verify_shard.py + inkling_verify_shard.py;
+# env VLLM_INKLING_VERIFY_SHARD=1 with batch-sharded sampling and draft sharding; unset = the dense exchange of r30).
 # Base = vllm/vllm-openai:inkling-2-mini pulled 2026-11-21 (image id below; vLLM 0.1.dev25855+g7cb5dae22).
 #
-# Five stages; scripts/build-image.sh picks the target:
+# Six stages; scripts/build-image.sh picks the target:
 #   r14  the common overlay (r5 to r14), not served on its own any more;
 #   r15  r14 + the DFlash2 patch: the opt-in DFlash2 image, inkling2-rtx5090:sm120-r15;
 #   r28  r14 + r26 + r28: the DSpark image of the 2026-12-01 morning, kept as the base of r29;
 #   r29  r28 + r29: the DSpark image of the 2026-12-01 afternoon, kept as the base of r30;
-#   r30  r29 + r30: the served DSpark image, inkling2-rtx5090:sm120-r30 (the default target, built last).
+#   r30  r29 + r30: the DSpark image of the 2026-12-01 evening, inkling2-rtx5090:sm120-r30, kept as the rollback;
+#   r31  r29 + r31 + r30: the served DSpark image, inkling2-rtx5090:sm120-r31 (the default target, built last).
 FROM vllm/vllm-openai@sha256:c2dc759f5984f69c1e2418c6af7c26eb756f5ed2a8934c768ae1253645d1449e AS r14
 ARG V=/usr/local/lib/python3.14/dist-packages/vllm/models/inkling2/nvidia
 ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
@@ -154,3 +157,22 @@ RUN python3 /tmp/patch_ordered_gemm.py "$VLLM_DIR" && \
     grep -Fq 'prefill_sm120.FLAGS.active' "$V/attention.py" && \
     grep -Fq 'ordered_linear("attention_out"' "$V/attention.py" && \
     rm /tmp/patch_ordered_gemm.py
+
+# r31 (2026-12-01): r29 + the verify-shard installer, then the ordered GEMM. patch_verify_shard.py pins the runner at its
+# r14 hash, so it cannot follow r30; patch_ordered_gemm.py accepts the runner it writes. The packet tiles' thread
+# layouts are the ones Triton 3.8.0 (the base image's) gives the stock verifier kernel: re-run gpu_gate_verify_shard.py
+# after any change of Triton.
+FROM r29 AS r31
+ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
+ARG V=/usr/local/lib/python3.14/dist-packages/vllm/models/inkling2/nvidia
+COPY docker/patch_verify_shard.py docker/inkling_verify_shard.py docker/patch_ordered_gemm.py /tmp/
+COPY docker/gpu_gate_gemm.py docker/gpu_gate_verify_shard.py /opt/inkling2/
+RUN python3 /tmp/patch_verify_shard.py "$VLLM_DIR" && \
+    grep -Fq 'self._inkling_verify_sample = initialize(self)' "$VLLM_DIR/v1/worker/gpu/model_runner.py" && \
+    grep -Fq 'def verify_packets(' "$VLLM_DIR/v1/worker/gpu/sample/inkling_verify_shard.py" && \
+    python3 /tmp/patch_ordered_gemm.py "$VLLM_DIR" && \
+    grep -Fq 'VLLM_INKLING_ORDERED_GEMM' "$V/ops/ordered_gemm.py" && \
+    grep -Fq 'self._inkling_ordered_gemm_shadow.begin_step()' "$VLLM_DIR/v1/worker/gpu/model_runner.py" && \
+    grep -Fq 'prefill_sm120.FLAGS.active' "$V/attention.py" && \
+    grep -Fq 'ordered_linear("attention_out"' "$V/attention.py" && \
+    rm /tmp/patch_verify_shard.py /tmp/inkling_verify_shard.py /tmp/patch_ordered_gemm.py
