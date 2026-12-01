@@ -2,6 +2,7 @@
 
 Accepts attention.py at its r14 hash or at its r29 hash (r28 added the prefill_sm120 hooks; the three ordered-GEMM
 anchors are unchanged, each still found exactly once). All other inputs are byte-identical between r14 and r29.
+model_runner.py is also accepted as written by patch_verify_shard.py (stage r31, which applies that patch first).
 
 Usage: python3 patch_ordered_gemm.py /path/to/site-packages/vllm
 """
@@ -24,7 +25,7 @@ ATTENTION_INPUTS = {
 }
 RUNNER_INPUTS = {
     "a70e899a81e86524f80e5f0d10d03072e1785306e055ab9fe9bf3478529edd42",  # r14
-    "cff303e9deb653ba54a691072fb877572dba2c77f7e8681bbb7bdb0b083c0c53",  # r14 + a verify-shard patch not in this repository
+    "cff303e9deb653ba54a691072fb877572dba2c77f7e8681bbb7bdb0b083c0c53",  # r14 + patch_verify_shard.py (r31)
 }
 EXPECT = {
     DSPARK: "bfc86f8f5b65b7c6730043006fa55f6bdeaaf0ee6fd1dea80faecbb1295c10b7",
