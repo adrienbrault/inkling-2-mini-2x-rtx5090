@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Serve Inkling-2-Mini on two RTX 5090s with vLLM: tensor parallel 2, the checkpoint's DSpark drafter by default,
-# 1,048,576-token context, fp8 KV cache, and the abliterated name inkling-2-mini-ablit beside inkling-2-mini when the
-# adapter is present. The DFlash2 drafter is one override away (DRAFTER=dflash2 with DRAFT_DIR).
+# Serve Inkling-2-Mini on two RTX 5090s with vLLM: tensor parallel 2, the checkpoint's DSpark drafter, 1,048,576-token
+# context, fp8 KV cache and split-KV prefill attention (overlay r28), serving the one name inkling-2-mini. The
+# abliterated name (ABLIT=1) and the DFlash2 drafter (DRAFTER=dflash2 with DRAFT_DIR) are opt-in.
 #
-#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay in docker/
-#   MODEL_DIR=/path/to/Inkling-2-Mini bash scripts/serve.sh
-#   # optional DFlash2 arm:
+#   bash scripts/build-image.sh                                    # once: day-0 vLLM image + the SM120 overlay (r28)
+#   MODEL_DIR=/path/to/Inkling-2-Mini bash scripts/serve.sh         # the first launch per image warms the Triton cache
+#   # optional abliterated name inkling-2-mini-ablit beside inkling-2-mini:
+#   scripts/fetch-adapter.sh /path/to/Inkling-2-Mini-ablit           # once
+#   MODEL_DIR=/path/to/Inkling-2-Mini ABLIT=1 bash scripts/serve.sh
+#   # optional DFlash2 arm (its own image, overlay r15):
+#   bash scripts/build-image.sh dflash2
 #   scripts/fetch-drafter.sh "$HOME/Inkling-2-Mini-DFlash2"          # once: the DFlash2 drafter (absolute path)
 #   MODEL_DIR=/path/to/Inkling-2-Mini DRAFT_DIR="$HOME/Inkling-2-Mini-DFlash2" DRAFTER=dflash2 bash scripts/serve.sh
 #
@@ -18,6 +22,10 @@
 # The target uses fp8 KV by default, TP2 uses FlashInfer PCIe IPC and batch-sharded sampling.
 # The launcher also enables fair prefill, the decode-aware step budget and the Rust frontend, and persists Triton
 # kernels in CACHE_DIR. The pinned base needs custom all-reduce and FlashInfer warmup autotune disabled on SM120.
+# With DSpark at TP2 it sets VLLM_INKLING_PREFILL_SPLIT=1 (split-KV prefill attention over >= 8K cached keys; not
+# bitwise, see README "Split-KV prefill attention") and VLLM_INKLING_PREFILL_SHORT=1 (bitwise 64-row tiles for short
+# chunks). Before the first boot of an image it runs docker/warm_cache.py on one GPU, which compiles every Triton
+# variant those flags can launch into CACHE_DIR, so none compiles on the request path (WARM_CACHE=0 skips it).
 set -euo pipefail
 
 die() { printf 'serve.sh: %s\n' "$*" >&2; exit 1; }
@@ -33,21 +41,31 @@ mount_path() {
 
 MODEL_DIR=${MODEL_DIR:-}
 CACHE_DIR=${CACHE_DIR:-$HOME/.cache/inkling2-vllm}
-IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r15}   # one overlay serves both drafters (DSpark on r15 verified 2026-11-25:
-                                            # smoke all_ok, both names); r13 stays the headline image.
 PORT=${PORT:-8000}
 BIND=${BIND:-127.0.0.1}
 GPUS=${GPUS:-0,1}
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-1048576}
 MAX_NUM_SEQS=${MAX_NUM_SEQS:-16}
 GPU_MEMORY_UTILIZATION=${GPU_MEMORY_UTILIZATION:-0.92}
-# The abliteration adapter (scripts/fetch-adapter.sh) is served by default when it sits next to the checkpoint, at
-# MODEL_DIR-ablit. ABLIT_DIR= (empty) turns it off; ABLIT_DIR=/path selects another directory.
-if [[ -z ${ABLIT_DIR+set} && -n $MODEL_DIR && -d ${MODEL_DIR%/}-ablit ]]; then ABLIT_DIR=${MODEL_DIR%/}-ablit; fi
-ABLIT_DIR=${ABLIT_DIR:-}
+# The abliteration adapter (scripts/fetch-adapter.sh) is off by default (2026-12-01). ABLIT=1 serves it as the second
+# name inkling-2-mini-ablit from ABLIT_DIR (default: MODEL_DIR-ablit, next to the checkpoint).
+ABLIT=${ABLIT:-0}
+[[ $ABLIT =~ ^[01]$ ]] || die "ABLIT must be 0 or 1"
+if [[ $ABLIT == 1 ]]; then
+  ABLIT_DIR=${ABLIT_DIR:-${MODEL_DIR%/}-ablit}
+else
+  ABLIT_DIR=
+fi
 # The drafter: dspark (default, the checkpoint's own head), dflash2 or none. DFlash2 lives in its own directory
-# (DRAFT_DIR) and needs overlay r15 plus VLLM_INKLING_DFLASH2_SM120=1, which serve.sh sets for it.
+# (DRAFT_DIR) and needs its own image (overlay r15, scripts/build-image.sh dflash2) plus VLLM_INKLING_DFLASH2_SM120=1,
+# which serve.sh sets for it.
 DRAFTER=${DRAFTER:-dspark}
+if [[ $DRAFTER == dflash2 ]]; then
+  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r15}
+else
+  IMAGE=${IMAGE:-inkling2-rtx5090:sm120-r28}
+fi
+WARM_CACHE=${WARM_CACHE:-1}
 DRAFT_DIR=${DRAFT_DIR:-}
 draft_mount=()
 KV_CACHE_DTYPE=${KV_CACHE_DTYPE:-fp8}
@@ -91,8 +109,15 @@ VLLM_INKLING_DRAFT_SHARD=${VLLM_INKLING_DRAFT_SHARD:-$draft_shard}
 rope_on_the_fly=0
 if [[ $DRAFTER == dspark ]]; then rope_on_the_fly=1; fi
 VLLM_INKLING_DRAFT_ROPE_ONTHEFLY=${VLLM_INKLING_DRAFT_ROPE_ONTHEFLY:-$rope_on_the_fly}
+# Overlay r28 prefill attention: on for the served DSpark TP2 configuration, off otherwise (the DFlash2 image has no
+# r28 code; other combinations are unmeasured).
+prefill_attn=0
+if [[ $DRAFTER == dspark && $tp2 == 1 ]]; then prefill_attn=1; fi
+VLLM_INKLING_PREFILL_SPLIT=${VLLM_INKLING_PREFILL_SPLIT:-$prefill_attn}
+VLLM_INKLING_PREFILL_SHORT=${VLLM_INKLING_PREFILL_SHORT:-$prefill_attn}
 for name in FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_USE_RUST_FRONTEND \
-            VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_INKLING_CONVPAGE_PROBE; do
+            VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_INKLING_CONVPAGE_PROBE \
+            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT WARM_CACHE; do
   [[ ${!name} =~ ^[01]$ ]] || die "$name must be 0 or 1"
 done
 [[ $DRAFTER == dflash2 || $DRAFTER == dspark || $DRAFTER == none ]] ||
@@ -106,6 +131,8 @@ fi
   die "VLLM_INKLING_CONV_PAGE=1 requires two GPUs, DSpark and KV_CACHE_DTYPE=fp8"
 [[ $VLLM_INKLING_DRAFT_SHARD == 0 || $draft_shard == 1 ]] ||
   die "VLLM_INKLING_DRAFT_SHARD=1 requires two GPUs, DSpark and BATCH_SHARDED_SAMPLING=1"
+[[ ($VLLM_INKLING_PREFILL_SPLIT == 0 && $VLLM_INKLING_PREFILL_SHORT == 0) || $DRAFTER != dflash2 ]] ||
+  die "the DFlash2 image (overlay r15) has no r28 prefill attention: leave VLLM_INKLING_PREFILL_SPLIT/SHORT at 0"
 
 [[ $MODEL_DIR == /* && -d $MODEL_DIR && -r $MODEL_DIR && -x $MODEL_DIR ]] ||
   die "MODEL_DIR must be an absolute path to a readable checkpoint directory"
@@ -181,6 +208,24 @@ mkdir -p -- "$CACHE_DIR" && [[ -r $CACHE_DIR && -w $CACHE_DIR && -x $CACHE_DIR ]
   die "CACHE_DIR must be a readable, writable directory"
 CACHE_DIR=$(mount_path "$CACHE_DIR") || die "CACHE_DIR cannot be mounted (check access and colons in its path)"
 
+# One-time Triton warm-up for the r28 prefill kernels, per image and window: compiles every variant into CACHE_DIR on
+# the first selected GPU (about 15 s on the measurement host, then cache hits), so no request waits for a compile.
+if [[ $WARM_CACHE == 1 && ($VLLM_INKLING_PREFILL_SPLIT == 1 || $VLLM_INKLING_PREFILL_SHORT == 1) ]]; then
+  image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE") || die "cannot inspect image $IMAGE"
+  image_id=${image_id#sha256:}
+  marker="$CACHE_DIR/warm-cache/${image_id:0:16}-$MAX_MODEL_LEN.done"
+  if [[ ! -e $marker ]]; then
+    overlay_dir=$(mount_path "$(dirname -- "${BASH_SOURCE[0]}")/../docker") || die "cannot locate the docker/ directory"
+    readable_file "$overlay_dir/warm_cache.py" || die "docker/warm_cache.py is missing"
+    printf 'Warming the Triton cache for the r28 prefill kernels (once per image and window)\n'
+    docker run --rm --gpus "\"device=${GPUS%%,*}\"" --ipc=host -e TRITON_CACHE_DIR=/root/.cache/triton \
+      -v "$CACHE_DIR:/root/.cache" -v "$overlay_dir:/overlay:ro" --entrypoint python3 "$IMAGE" \
+      /overlay/warm_cache.py --max-model-len "$MAX_MODEL_LEN" ||
+      die "the Triton warm-up failed (see its output above); WARM_CACHE=0 skips it"
+    mkdir -p -- "$CACHE_DIR/warm-cache" && : > "$marker"
+  fi
+fi
+
 docker_args=(--rm --name inkling --gpus "\"device=$GPUS\"" --ipc=host --stop-timeout 30 -p "$BIND:$PORT:8000"
              -e TRITON_CACHE_DIR=/root/.cache/triton -e "VLLM_DECODE_STEP_BUDGET=$VLLM_DECODE_STEP_BUDGET"
              -v "$MODEL_DIR:/models/inkling-2-mini:ro" -v "$CACHE_DIR:/root/.cache")
@@ -192,7 +237,8 @@ server_args=(/models/inkling-2-mini --served-model-name inkling-2-mini --port 80
              --kernel-config '{"enable_flashinfer_autotune":false}' --disable-custom-all-reduce
              --enable-prompt-tokens-details --kv-cache-dtype "$KV_CACHE_DTYPE")
 for name in VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD \
-            VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND VLLM_INKLING_CONVPAGE_PROBE; do
+            VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND VLLM_INKLING_CONVPAGE_PROBE \
+            VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT; do
   if [[ ${!name} == 1 ]]; then docker_args+=(-e "$name=1"); fi
 done
 if [[ $DRAFTER == dspark ]]; then
@@ -224,10 +270,10 @@ if [[ -n $ABLIT_DIR ]]; then
 fi
 
 printf 'Starting Inkling at http://%s:%s (TP%s)\n' "$BIND" "$PORT" "$tp"
-for name in MODEL_DIR CACHE_DIR IMAGE PORT BIND GPUS MAX_MODEL_LEN MAX_NUM_SEQS GPU_MEMORY_UTILIZATION ABLIT_DIR \
+for name in MODEL_DIR CACHE_DIR IMAGE PORT BIND GPUS MAX_MODEL_LEN MAX_NUM_SEQS GPU_MEMORY_UTILIZATION ABLIT ABLIT_DIR \
             DRAFTER DRAFT_DIR KV_CACHE_DTYPE FAIR_PREFILL BATCH_SHARDED_SAMPLING VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC \
             VLLM_DECODE_STEP_BUDGET VLLM_INKLING_CONV_PAGE VLLM_INKLING_DRAFT_SHARD VLLM_INKLING_DRAFT_ROPE_ONTHEFLY VLLM_USE_RUST_FRONTEND \
-            VLLM_INKLING_CONVPAGE_PROBE; do
+            VLLM_INKLING_CONVPAGE_PROBE VLLM_INKLING_PREFILL_SPLIT VLLM_INKLING_PREFILL_SHORT WARM_CACHE; do
   printf '  %s=%s\n' "$name" "${!name}"
 done
 exec docker run "${docker_args[@]}" "$IMAGE" "${server_args[@]}"

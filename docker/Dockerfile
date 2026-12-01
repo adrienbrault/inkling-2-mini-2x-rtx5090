@@ -8,8 +8,14 @@
 # r9: exact-size short-conv cache pages (patch_convpage.py; env VLLM_INKLING_CONV_PAGE=1 + --block-size 64; off = r8).
 # r10: DSpark draft sharding (patch_draftshard.py; env VLLM_INKLING_DRAFT_SHARD=1; off = r9): each card samples its
 # vocabulary shard and the cards exchange winners instead of gathering the full-vocabulary draft logits.
+# r26 (2026-11-30): four upstream vLLM fixes. r28 (2026-12-01): split-KV prefill attention (patch_prefill_split.py).
 # Base = vllm/vllm-openai:inkling-2-mini pulled 2026-11-21 (image id below; vLLM 0.1.dev25855+g7cb5dae22).
-FROM vllm/vllm-openai@sha256:c2dc759f5984f69c1e2418c6af7c26eb756f5ed2a8934c768ae1253645d1449e
+#
+# Three stages mirror the two served images (scripts/build-image.sh picks the target):
+#   r14  the common overlay (r5 to r14), not served on its own any more;
+#   r28  r14 + r26 + r28: the served DSpark image, inkling2-rtx5090:sm120-r28 (the default target, built last);
+#   r15  r14 + the DFlash2 patch: the opt-in DFlash2 image, inkling2-rtx5090:sm120-r15.
+FROM vllm/vllm-openai@sha256:c2dc759f5984f69c1e2418c6af7c26eb756f5ed2a8934c768ae1253645d1449e AS r14
 ARG V=/usr/local/lib/python3.14/dist-packages/vllm/models/inkling2/nvidia
 ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
 COPY docker/kv_write_sm120.py docker/decode_sm120.py $V/ops/
@@ -60,6 +66,10 @@ RUN python3 /tmp/patch_ropetable.py "$VLLM_DIR" && \
     grep -Fq 'tldevice.sin(phase)' "$V/ops/dspark.py" && \
     rm /tmp/patch_ropetable.py
 
+COPY LICENSE LICENSE-APACHE THIRD_PARTY.md /usr/share/doc/inkling-overlay/
+
+FROM r14 AS r15
+ARG VLLM_DIR=/usr/local/lib/python3.14/dist-packages/vllm
 # r15 (2026-11-24): the DFlash2 drafter on SM120. Its context-KV precompute calls the compiled core directly
 # (rotary_embedding, rms_norm, reshape_and_cache_flash) and Qwen3MLP reaches silu_and_mul, so this adds Triton RoPE and
 # norm kernels, routes the cache write to the r8 scatter, and carries the two Inkling binding fixes the drafter needs
@@ -79,4 +89,38 @@ RUN python3 /tmp/patch_dflash2_sm120.py "$VLLM_DIR" && \
         "$VLLM_DIR/_custom_ops.py" "$VLLM_DIR/v1/worker/gpu/spec_decode/dflash/utils.py" && \
     rm /tmp/patch_dflash2_sm120.py
 
-COPY LICENSE LICENSE-APACHE THIRD_PARTY.md /usr/share/doc/inkling-overlay/
+# r26 (2026-11-30): four upstream vLLM fixes, applied as the pull requests' vllm/ hunks (tests dropped) with no fuzz.
+# Credits and status in THIRD_PARTY.md. Expected bitwise on default requests except where #70246's layout occurs.
+#   vllm#70246 (merged, da11057ed9): short-conv prefill tiles that end in padding read the conv cache, not zeros.
+#   vllm#69452 (merged, 0ee12948bc): do_not_specialize_on_alignment on _rel_attention_kernel and two short-conv
+#              prologue kernels, so new prompt sizes do not recompile them mid-request.
+#   vllm#69288 (open, head 31e6bb2164): the same for the expert-routing plan in ops/trtllm_bmm.py.
+#   vllm#61087 (merged, a53e0a0516): LoRA shrink split-K capped at cdiv(K, BLOCK_K); only reached with the adapter.
+# r28 (2026-12-01): opt-in prefill attention for the full-attention layers (patch_prefill_split.py, which pins the
+# sha256 of its three r26 inputs and of both outputs; any mismatch fails the build).
+#   VLLM_INKLING_PREFILL_SPLIT=1: split-KV with a bias-free prefix loop on chunks over >= 8,192 keys. Not bitwise
+#     (fp32 merge order).
+#   VLLM_INKLING_PREFILL_SHORT=1: 64-row tiles of the same kernel for short chunks whose grid fits one wave. Bitwise.
+#   Both unset: the r26 code after one attribute read. Boot log line: "Inkling2 prefill attention (overlay r28)".
+FROM r14 AS r28
+ARG V=/usr/local/lib/python3.14/dist-packages/vllm/models/inkling2/nvidia
+ARG P=/usr/local/lib/python3.14/dist-packages
+COPY docker/upstream/ /tmp/upstream/
+RUN cd $P && for d in pr70246 pr69452 pr69288 pr61087; do \
+        patch -p1 --forward --no-backup-if-mismatch -F0 < /tmp/upstream/$d.diff || exit 1; done && \
+    grep -Fq 'do_not_specialize_on_alignment=["SeqLens", "num_tokens", "stride_lse_h"]' $P/vllm/models/inkling2/nvidia/ops/attention_sm90.py && \
+    grep -Fq 'SPLIT_K = min(kernel_config["split_k"], triton.cdiv(K, BLOCK_K))' $P/vllm/lora/ops/triton_ops/lora_shrink_op.py && \
+    python3 -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" \
+        $P/vllm/models/inkling2/nvidia/ops/sconv.py $P/vllm/models/inkling2/nvidia/ops/attention_sm90.py \
+        $P/vllm/models/inkling2/nvidia/ops/trtllm_bmm.py $P/vllm/lora/ops/triton_ops/lora_shrink_op.py && \
+    rm -rf /tmp/upstream
+COPY docker/patch_prefill_split.py /tmp/patch_prefill_split.py
+RUN python3 /tmp/patch_prefill_split.py "$V" && \
+    python3 /tmp/patch_prefill_split.py "$V" | grep -c 'already patched' | grep -qx 2 && \
+    grep -Fq 'prefill_sm120.FLAGS.active' "$V/attention.py" && \
+    grep -Fq 'def _rel_prefill_kernel(' "$V/ops/attention_prefill_sm120.py" && \
+    grep -Fq '@triton.jit(do_not_specialize_on_alignment=["SeqLens", "num_tokens", "stride_lse_h"])' \
+        "$V/ops/attention_sm90.py" && \
+    python3 -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" \
+        "$V/attention.py" "$V/ops/attention_prefill_sm120.py" && \
+    rm /tmp/patch_prefill_split.py

@@ -1,6 +1,8 @@
 *
 !docker/
 !docker/*.py
+!docker/upstream/
+!docker/upstream/*.diff
 !docker/Dockerfile
 !LICENSE
 !LICENSE-APACHE
