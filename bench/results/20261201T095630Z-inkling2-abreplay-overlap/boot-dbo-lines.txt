@@ -1,0 +1,4 @@
+D1: (Worker_TP0 pid=133) INFO 12-01 10:18:10 [ubatch_utils.py:632] Dual batch overlap is enabled.
+D1: (Worker_TP0 pid=133) WARNING 12-01 10:18:10 [flashinfer_pcie_ipc_all_reduce.py:220] FlashInfer PCIe IPC all-reduce does not yet support DBO or multi-ubatch execution; falling back to another backend.
+D2: (Worker_TP0 pid=133) INFO 12-01 10:27:59 [ubatch_utils.py:632] Dual batch overlap is enabled.
+D2: (Worker_TP0 pid=133) WARNING 12-01 10:28:00 [flashinfer_pcie_ipc_all_reduce.py:220] FlashInfer PCIe IPC all-reduce does not yet support DBO or multi-ubatch execution; falling back to another backend.

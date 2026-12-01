@@ -1,0 +1,4 @@
+K1: (Worker_TP0 pid=133) INFO 12-01 12:53:04 [ubatch_utils.py:632] Dual batch overlap is enabled.
+K1: (Worker_TP0 pid=133) INFO 12-01 12:53:04 [flashinfer_pcie_ipc_all_reduce.py:223] FlashInfer PCIe IPC all-reduce kept under DBO for unsplit steps; microbatch all-reduces use the other backends (overlay r29).
+K2: (Worker_TP0 pid=133) INFO 12-01 13:03:23 [ubatch_utils.py:632] Dual batch overlap is enabled.
+K2: (Worker_TP0 pid=133) INFO 12-01 13:03:23 [flashinfer_pcie_ipc_all_reduce.py:223] FlashInfer PCIe IPC all-reduce kept under DBO for unsplit steps; microbatch all-reduces use the other backends (overlay r29).

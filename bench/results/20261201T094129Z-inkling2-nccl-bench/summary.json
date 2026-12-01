@@ -126,44 +126,6 @@
      "reps": 1,
      "overlap_eff": -12.342508846243303
     }
-   },
-   "concurrency_fi": {
-    "oproj_chain/hi": {
-     "gemm_us": 288.972806930542,
-     "ar_us": 373.6608028411865,
-     "both_us": 436.3200068473816,
-     "ar_concurrent_us": 412.9279851913452,
-     "gemm_concurrent_us": 396.2880074977875,
-     "reps": 89,
-     "overlap_eff": 0.7831657425771001
-    },
-    "oproj_chain/lo": {
-     "gemm_us": 288.972806930542,
-     "ar_us": 373.00798892974854,
-     "both_us": 462.72000670433044,
-     "ar_concurrent_us": 410.97599267959595,
-     "gemm_concurrent_us": 329.0559947490692,
-     "reps": 89,
-     "overlap_eff": 0.6895485816554869
-    },
-    "long_cta_k16384/hi": {
-     "gemm_us": 9.759999811649323,
-     "ar_us": 372.2815990447998,
-     "both_us": 424.67200756073,
-     "ar_concurrent_us": 401.856005191803,
-     "gemm_concurrent_us": 77.82399654388428,
-     "reps": 1,
-     "overlap_eff": -4.367869828583206
-    },
-    "long_cta_k16384/lo": {
-     "gemm_us": 9.759999811649323,
-     "ar_us": 372.0832109451294,
-     "both_us": 424.0640103816986,
-     "ar_concurrent_us": 407.039999961853,
-     "gemm_concurrent_us": 72.64000177383423,
-     "reps": 1,
-     "overlap_eff": -4.325901684396148
-    }
    }
   },
   "proto_simple": {
